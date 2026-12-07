@@ -1,5 +1,5 @@
 import apiClient, { extractData, type ApiError } from './apiClient';
-import type { PaginationMeta } from './productsService';
+import type { Pagination as PaginationMeta } from './apiClient';
 
 /**
  * Avocado market prices (dash-api /api/market-prices).

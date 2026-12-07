@@ -362,13 +362,22 @@ export async function syncOfficialDivisions(): Promise<SyncResult> {
 }
 
 const boundaryCache = new Map<string, Promise<BoundaryCollection>>();
-/** GeoJSON boundaries: level = province | district | sector | cell (sector/cell can be limited to a district). */
-export async function getBoundaries(level: BoundaryLevel, { district }: { district?: string } = {}): Promise<BoundaryCollection> {
-  const key = `${level}|${district || ''}`;
+/**
+ * GeoJSON boundaries: level = province | district | sector | cell. Sectors and
+ * cells can be limited to one district, and cells further to one sector.
+ */
+export async function getBoundaries(
+  level: BoundaryLevel,
+  { district, sector }: { district?: string; sector?: string } = {}
+): Promise<BoundaryCollection> {
+  const key = `${level}|${district || ''}|${sector || ''}`;
   let pending = boundaryCache.get(key);
   if (!pending) {
+    const params: Record<string, string> = {};
+    if (district) params.district = district;
+    if (sector) params.sector = sector;
     pending = apiClient
-      .get(`/geography/boundaries/${level}`, { params: district ? { district } : {} })
+      .get(`/geography/boundaries/${level}`, { params })
       .then((response) => extractData<BoundaryCollection>(response));
     boundaryCache.set(key, pending);
   }

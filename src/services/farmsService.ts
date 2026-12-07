@@ -1,4 +1,4 @@
-import apiClient, { extractData, type ApiError } from './apiClient';
+import apiClient, { extractData, extractListPage, extractPage, type ApiError, type ListPageInfo, type Page } from './apiClient';
 import type { GeoJsonPolygon } from './landService';
 import type { FarmVisit, FarmVisitWithAgent } from './visitsService';
 
@@ -10,21 +10,8 @@ import type { FarmVisit, FarmVisitWithAgent } from './visitsService';
 /** ISO 8601 timestamp as sent by the API. */
 type Timestamp = string;
 
-/** meta.pagination of a paginated list response (dash-api sendPaginatedResponse). */
-export interface Pagination {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  hasNext: boolean;
-  hasPrev: boolean;
-}
-
-/** `{ data, pagination }` as returned by the `list…Page` helpers. Pagination is `{}` when the API sent none. */
-export interface Page<T> {
-  data: T[];
-  pagination: Partial<Pagination>;
-}
+/** Shared with every service; re-exported here for existing imports. */
+export type { Pagination, Page } from './apiClient';
 
 export type FarmStatus = 'preparing' | 'planted' | 'growing' | 'producing' | 'harvesting' | 'dormant';
 
@@ -123,6 +110,8 @@ export interface FarmHistory {
 export interface FarmInput {
   farmer_id?: string;
   farm_name?: string;
+  /** PUT /farms/:id also reads farmName (POST reads farm_name ?? farmName). */
+  farmName?: string;
   location?: FarmLocation;
   farm_size?: number | string;
   tree_count?: number | string;
@@ -135,7 +124,8 @@ export interface FarmInput {
   organic_certified?: boolean;
   irrigation_system?: string;
   soil_type?: string;
-  notes?: string;
+  /** null clears the notes on update. */
+  notes?: string | null;
   latitude?: number | string | null;
   longitude?: number | string | null;
 }
@@ -150,13 +140,8 @@ export interface FarmListOptions {
   search?: string;
 }
 
-/** The pagination listFarms builds itself (the API's meta.pagination is not read there). */
-export interface FarmListPagination {
-  currentPage: number;
-  totalPages: number;
-  totalItems: number;
-  itemsPerPage: number;
-}
+/** listFarms' pagination, mapped from the API's meta.pagination. */
+export type FarmListPagination = ListPageInfo;
 
 export interface FarmList {
   data: Farm[];
@@ -180,40 +165,7 @@ export async function listFarms(options: FarmListOptions = {}): Promise<FarmList
     if (options.district) params.district = options.district;
     if (options.search) params.search = options.search;
 
-    const response = await apiClient.get('/farms', { params });
-    const extractedData = extractData<Farm[] | { data?: Farm[]; pagination?: FarmListPagination } | null>(response);
-
-    if (extractedData && !Array.isArray(extractedData) && extractedData.data) {
-      return {
-        data: Array.isArray(extractedData.data) ? extractedData.data : [],
-        pagination: extractedData.pagination || {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: extractedData.data ? extractedData.data.length : 0,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    } else if (Array.isArray(extractedData)) {
-      return {
-        data: extractedData,
-        pagination: {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: extractedData.length,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    } else {
-      return {
-        data: [],
-        pagination: {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: 0,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    }
+    return extractListPage<Farm>(await apiClient.get('/farms', { params }), options);
   } catch (error) {
     console.error('Error in listFarms:', error);
     throw new Error(errorMessage(error, 'Failed to load farms'));
@@ -231,11 +183,7 @@ export async function listFarmsPage(options: FarmPageOptions = {}): Promise<Page
     if (v) params[k] = v;
   });
   try {
-    const response = await apiClient.get('/farms', { params });
-    return {
-      data: Array.isArray(response.data?.data) ? response.data.data : [],
-      pagination: response.data?.meta?.pagination || {},
-    };
+    return extractPage<Farm>(await apiClient.get('/farms', { params }));
   } catch (error) {
     throw new Error(errorMessage(error, 'Failed to load farms'));
   }
@@ -250,7 +198,7 @@ export async function createFarm(farmData: FarmInput): Promise<Farm> {
     if (!farmData.farmer_id) {
       throw new Error('Farmer is required');
     }
-    if (!farmData.farm_name) {
+    if (!farmData.farm_name && !farmData.farmName) {
       throw new Error('Farm name is required');
     }
 

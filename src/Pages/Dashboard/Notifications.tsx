@@ -4,8 +4,8 @@ import {
   listNotifications, markAsRead, markAllAsRead, deleteNotification,
   type Notification, type NotificationType,
 } from '../../services/notificationsService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import { Page, PageHeader, Card, Badge, Button, EmptyState, ErrorState, Spinner, Pagination, type IconType } from '../../components/Ui/kit';
 
 const TYPE_META: Record<NotificationType, { icon: IconType; cls: string }> = {

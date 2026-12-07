@@ -3,8 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { Smartphone, UserCheck, UserX, Send, Search, PhoneOff, MailCheck, X, Pencil } from 'lucide-react';
 import FarmerDetailsDialog from '../../components/Agents/FarmerDetailsDialog';
 import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Table, Td, EmptyState, Spinner, ErrorState, Pagination, inputClass } from '../../components/Ui/kit';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import { ALL_DISTRICTS } from '../../utils/rwanda';
 import {
   getActivationSummary, listActivationFarmers, sendActivationInvites, getInviteStatus,

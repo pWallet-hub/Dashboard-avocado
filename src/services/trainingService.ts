@@ -1,15 +1,14 @@
-import apiClient, { extractData, type ApiError } from './apiClient';
-import type { PaginationMeta } from './productsService';
+import apiClient, { extractData, extractPage, fetchAllPages, type ApiError, type Page } from './apiClient';
 
 /**
  * Training Service
  * Implements endpoints from API documentation:
  * Base Path: /training
- * - GET    /training              List training content (published only for farmers)
+ * - GET    /training              List published training content (everyone; no status filter)
  * - GET    /training/all          List all training content regardless of status (admin)
  * - POST   /training              Create training content (admin)
  * - GET    /training/{id}         Get a training content item (records access for farmers)
- * - PUT    /training/{id}         Update training content (admin)
+ * - PUT    /training/{id}         Update training content (admin; ignores status)
  * - DELETE /training/{id}         Delete training content (admin)
  * - PUT    /training/{id}/publish Publish a draft training item (admin)
  * - PUT    /training/{id}/archive Archive a training item (admin)
@@ -45,9 +44,9 @@ export type TrainingSummary = Pick<
   'id' | 'title' | 'description' | 'content_type' | 'category' | 'tags' | 'view_count' | 'published_at' | 'author'
 >;
 
+/** GET /training filters. It only ever lists published content, so there is no status filter. */
 export interface TrainingQuery {
   content_type?: string;
-  status?: string;
   category?: string;
   search?: string;
   page?: number;
@@ -75,48 +74,55 @@ const failMessage = (error: unknown, fallback: string): string => {
 export const CONTENT_TYPES: TrainingContentType[] = ['article', 'video', 'guide', 'checklist', 'faq'];
 const STATUSES: string[] = ['draft', 'published', 'archived'];
 
-// List training content (published only for farmers, all statuses visible to admin per backend rules)
+const trainingParams = (options: TrainingQuery): QueryParams => {
+  const params: QueryParams = {};
+  if (options.content_type) params.content_type = options.content_type;
+  if (options.category) params.category = options.category;
+  if (options.search) params.search = options.search;
+  return params;
+};
+
+// One page of published training content, with meta.pagination.
+export async function listTrainingPage(options: TrainingQuery = {}): Promise<Page<TrainingSummary>> {
+  const params = trainingParams(options);
+  if (options.page) params.page = options.page;
+  if (options.limit) params.limit = options.limit;
+  try {
+    return extractPage<TrainingSummary>(await apiClient.get('/training', { params }));
+  } catch (error) {
+    throw new Error(failMessage(error, 'Failed to load training content'));
+  }
+}
+
+// Published training content. With `page`, that one page; otherwise every page
+// (`limit` items per request, default 100).
 export async function listTraining(options: TrainingQuery = {}): Promise<TrainingSummary[]> {
   try {
-    const params: QueryParams = {};
-    if (options.content_type) params.content_type = options.content_type;
-    if (options.status) params.status = options.status;
-    if (options.category) params.category = options.category;
-    if (options.search) params.search = options.search;
-    if (options.page) params.page = options.page;
-    if (options.limit) params.limit = options.limit;
-
-    const response = await apiClient.get('/training', { params });
-    const extractedData = extractData<TrainingSummary[] | { data?: unknown } | null>(response);
-
-    if (extractedData && !Array.isArray(extractedData) && Array.isArray(extractedData.data)) {
-      return extractedData.data as TrainingSummary[];
-    } else if (Array.isArray(extractedData)) {
-      return extractedData;
-    }
-    return [];
+    if (options.page) return (await listTrainingPage(options)).data;
+    const params = trainingParams(options);
+    return await fetchAllPages<TrainingSummary>((page) =>
+      apiClient.get('/training', { params: { ...params, page, limit: options.limit || 100 } })
+    );
   } catch (error) {
     console.error('Error in listTraining:', error);
     throw new Error(failMessage(error, 'Failed to load training content'));
   }
 }
 
-// List all training content regardless of status (admin)
-export async function listAllTraining(options: Pick<TrainingQuery, 'content_type' | 'status'> = {}): Promise<TrainingContent[]> {
+// List all training content regardless of status (admin). /training/all reads
+// no filters, so content_type/status are applied here, over every page.
+export async function listAllTraining(
+  options: { content_type?: TrainingContentType; status?: TrainingStatus } = {}
+): Promise<TrainingContent[]> {
   try {
-    const params: QueryParams = {};
-    if (options.content_type) params.content_type = options.content_type;
-    if (options.status) params.status = options.status;
-
-    const response = await apiClient.get('/training/all', { params });
-    const extractedData = extractData<TrainingContent[] | { data?: unknown } | null>(response);
-
-    if (extractedData && !Array.isArray(extractedData) && Array.isArray(extractedData.data)) {
-      return extractedData.data as TrainingContent[];
-    } else if (Array.isArray(extractedData)) {
-      return extractedData;
-    }
-    return [];
+    const all = await fetchAllPages<TrainingContent>((page) =>
+      apiClient.get('/training/all', { params: { page, limit: 100 } })
+    );
+    return all.filter(
+      (item) =>
+        (!options.content_type || item.content_type === options.content_type) &&
+        (!options.status || item.status === options.status)
+    );
   } catch (error) {
     console.error('Error in listAllTraining:', error);
     throw new Error(failMessage(error, 'Failed to load training content'));
@@ -128,14 +134,9 @@ export async function listAllTraining(options: Pick<TrainingQuery, 'content_type
 // Note: the backend's /training/all ignores status/content_type filters.
 export async function listAllTrainingPaged(
   { page = 1, limit = 100 }: { page?: number; limit?: number } = {}
-): Promise<{ data: TrainingContent[]; pagination: Partial<PaginationMeta> }> {
+): Promise<Page<TrainingContent>> {
   try {
-    const response = await apiClient.get('/training/all', { params: { page, limit } });
-    const body = response.data || {};
-    return {
-      data: Array.isArray(body.data) ? body.data : [],
-      pagination: body.meta?.pagination || { page, limit, total: 0, totalPages: 1 },
-    };
+    return extractPage<TrainingContent>(await apiClient.get('/training/all', { params: { page, limit } }));
   } catch (error) {
     throw new Error(failMessage(error, 'Failed to load training content'));
   }
@@ -195,9 +196,19 @@ export async function updateTraining(trainingId: string, trainingData: TrainingI
     throw new Error(`Invalid status. Must be one of: ${STATUSES.join(', ')}`);
   }
 
+  // PUT /training/:id ignores status: a status change goes through the
+  // publish/archive endpoints. The API has no way back to draft.
+  const { status, ...fields } = trainingData;
+  if (status === 'draft') {
+    throw new Error('Training content cannot be moved back to draft');
+  }
+
   try {
-    const response = await apiClient.put(`/training/${trainingId}`, trainingData);
-    return extractData<TrainingContent>(response);
+    const response = await apiClient.put(`/training/${trainingId}`, fields);
+    const updated = extractData<TrainingContent>(response);
+    if (status === 'published' && updated.status !== 'published') return await publishTraining(trainingId);
+    if (status === 'archived' && updated.status !== 'archived') return await archiveTraining(trainingId);
+    return updated;
   } catch (error) {
     console.error('Error in updateTraining:', error);
     throw new Error(failMessage(error, 'Failed to update training content'));
@@ -251,6 +262,7 @@ export async function archiveTraining(trainingId: string): Promise<TrainingConte
 
 export default {
   listTraining,
+  listTrainingPage,
   listAllTraining,
   getTraining,
   createTraining,

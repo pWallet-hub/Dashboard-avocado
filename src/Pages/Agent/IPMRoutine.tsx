@@ -7,12 +7,12 @@ import {
 import type { FarmerUser } from '../../services/usersService';
 import type { ApiError } from '../../services/apiClient';
 import { statusMeta, formatDate } from '../Admin/serviceRequests/helpers';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, Spinner, EmptyState, ErrorState, Table, Td,
 } from '../../components/Ui/kit';
 import { FarmerPicker, LocationFields } from './agentShared';
-import { farmerLocation } from './agentHelpers';
+import { farmerLocation, MISSING_ID_MSG } from './agentHelpers';
 
 // Common avocado pests and diseases in Rwanda (reference list for the routine form)
 const PESTS = [
@@ -97,7 +97,8 @@ export default function IPMRoutine() {
     setRecentLoading(true);
     setRecentError(null);
     try {
-      setRecent((await listServiceRequestsForAgentPage(me as string, { service_type: 'ipm_routine', limit: 5 })).data);
+      if (!me) throw new Error(MISSING_ID_MSG);
+      setRecent((await listServiceRequestsForAgentPage(me, { service_type: 'ipm_routine', limit: 5 })).data);
     } catch (err) {
       setRecentError((err as ApiError).message);
     } finally {

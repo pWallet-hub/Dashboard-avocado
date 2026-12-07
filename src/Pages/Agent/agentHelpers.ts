@@ -23,3 +23,6 @@ export const farmerLocation = (f: LocatableFarmer | null | undefined): FarmerLoc
     village: str(p.village) || f.farm_village || f.village || '',
   };
 };
+
+/** Shown when the signed-in user's id is missing from localStorage (e.g. storage cleared). */
+export const MISSING_ID_MSG = 'Your session is missing your user id. Please sign out and sign in again.';

@@ -12,7 +12,7 @@ import {
   getNearby, currentPosition, directionsUrl, facilityTypeLabel, FACILITY_TYPES,
   type FacilityType, type Nearby as NearbyResult,
 } from '../../services/facilitiesService';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import { Page, PageHeader, Card, Badge, Button, EmptyState, Spinner, ErrorState, Tabs, type IconType, type TabItem } from '../../components/Ui/kit';
 import { RWANDA_CENTER } from '../../utils/rwanda';
 

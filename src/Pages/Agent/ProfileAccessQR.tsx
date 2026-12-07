@@ -7,8 +7,8 @@ import {
   type AccessKeyQRCode, type QRActivity, type UserQRCode,
 } from '../../services/profileAccessService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Badge, Button, inputClass, EmptyState, ErrorState, Spinner, Table, Td, type Tone,
 } from '../../components/Ui/kit';
@@ -63,8 +63,7 @@ export default function ProfileAccessQR() {
       const res = await listFarmers({ limit: 20, ...(query && { search: query }) });
       setFarmers(Array.isArray(res?.data) ? res.data : []);
     } catch (err) {
-      const apiErr = err as ApiError;
-      setFarmersError(apiErr.response?.data?.message || apiErr.message);
+      setFarmersError((err as ApiError).message);
     } finally {
       setFarmersLoading(false);
     }

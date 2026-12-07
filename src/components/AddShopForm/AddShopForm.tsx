@@ -1,8 +1,8 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { createShop, updateShop, type Shop, type ShopCreate } from '../../services/shopService';
-import type { ApiError } from '../../services/apiClient';
+import { errorMessage } from '../../utils/errorMessage';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS } from '../../utils/rwanda';
-import { useToast } from '../Ui/Toast';
+import { useToast } from '../Ui/useToast';
 import { Dialog, Button, Field, inputClass, textareaClass } from '../Ui/kit';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -63,10 +63,8 @@ export default function AddShopForm({ shop, onClose, onSuccess }: AddShopFormPro
       // Falls back to the body itself in case it arrives without the { data } envelope.
       onSuccess?.(res?.data || (res as unknown as Shop));
     } catch (error) {
-      const err = error as ApiError;
-      // express-validator errors carry { msg }.
-      const first = err?.response?.data?.errors?.[0] as { msg?: string } | string | undefined;
-      toast.error((typeof first === 'object' ? first?.msg : undefined) || err?.response?.data?.message || err.message || 'Failed to save shop');
+      // apiClient joins 400/422 field errors into error.message.
+      toast.error(errorMessage(error, 'Failed to save shop'));
     } finally {
       setSaving(false);
     }

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { Settings as SettingsIcon, Plus, Pencil, Trash2, RefreshCw, Lock, Search } from 'lucide-react';
 import { listSettings, createSetting, updateSetting, deleteSetting, initializeSettings, type SystemSetting } from '../../services/settingsService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog,
 } from '../../components/Ui/kit';

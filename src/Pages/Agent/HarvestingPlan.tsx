@@ -11,12 +11,12 @@ import {
 import type { FarmerUser } from '../../services/usersService';
 import type { ApiError } from '../../services/apiClient';
 import { statusMeta, formatDate } from '../Admin/serviceRequests/helpers';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, Spinner, EmptyState, ErrorState, Table, Td, Tabs,
 } from '../../components/Ui/kit';
 import { FarmerPicker, LocationFields } from './agentShared';
-import { farmerLocation } from './agentHelpers';
+import { farmerLocation, MISSING_ID_MSG } from './agentHelpers';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const EQUIPMENT = ['Harvesting poles', 'Picking bags', 'Crates', 'Ladders', 'Pruning shears', 'Transport vehicle'];
@@ -73,7 +73,8 @@ export default function HarvestingPlan() {
     setRecentLoading(true);
     setRecentError(null);
     try {
-      const res = await listServiceRequestsForAgentPage(me as string, { service_type: serviceType, limit: 5 });
+      if (!me) throw new Error(MISSING_ID_MSG);
+      const res = await listServiceRequestsForAgentPage(me, { service_type: serviceType, limit: 5 });
       setRecent(res.data);
     } catch (err) {
       setRecentError((err as ApiError).message);

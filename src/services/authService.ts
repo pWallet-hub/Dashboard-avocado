@@ -1,5 +1,6 @@
 import apiClient, { extractData, type ApiError } from './apiClient';
 import type { User, UserRole, UserStatus } from './usersService';
+import { updateFarmerInformation, type FarmerProfileFields } from './farmer-information';
 
 /**
  * Sign-in, registration and the signed-in user's own account (dash-api /api/auth).
@@ -43,13 +44,16 @@ export interface LoginCredentials {
   password: string;
 }
 
-export interface ProfileUpdate {
+/**
+ * full_name / phone / profile go to PUT /auth/profile (profile is merged into the
+ * user's JSON profile). Farmers may also send FarmerProfile fields at the top
+ * level: those are saved to their FarmerProfile (PUT /farmer-information/me).
+ */
+export type ProfileUpdate = Partial<FarmerProfileFields> & {
   full_name?: string;
   phone?: string;
-  /** Merged into the stored JSON profile (farmers: farmer profile keys at the top level instead). */
   profile?: Record<string, unknown>;
-  [field: string]: unknown;
-}
+};
 
 export interface PasswordChange {
   currentPassword: string;
@@ -140,73 +144,47 @@ export async function logout(): Promise<null | { success: true; message: string 
   }
 }
 
-// Get current user profile - role-based endpoint selection
+// Get the signed-in user's account (every role: the plain user row; a farmer's
+// FarmerProfile comes from getFarmerInformation in farmer-information).
 export async function getProfile(): Promise<User> {
-  try {
-    // Get user role from localStorage
-    const userRole = localStorage.getItem('role');
-    
-    let endpoint: string;
-    if (userRole === 'farmer') {
-      // Farmers use the enhanced profile endpoint with flattened data
-      endpoint = '/users/me';
-    } else {
-      // Other roles use the standard auth profile endpoint
-      endpoint = '/auth/profile';
-    }
-    
-    const response = await apiClient.get(endpoint);
-    return extractData<User>(response);
-  } catch (error) {
-    console.error('Error fetching profile:', error);
-    console.error('Error response:', (error as ApiError).response?.data);
-    throw error;
-  }
+  const response = await apiClient.get('/auth/profile');
+  return extractData<User>(response);
 }
 
-// Update current user profile - role-based endpoint selection
+// Update the signed-in user's account. Farmer profile fields (farmers only) are
+// written to the FarmerProfile row, not into the user's JSON profile.
 export async function updateProfile(profileData: ProfileUpdate): Promise<User> {
-  // Validate input data
   if (!profileData || typeof profileData !== 'object') {
     throw new Error("Valid profile data is required");
   }
-  
-  try {
-    // Get user role from localStorage
-    const userRole = localStorage.getItem('role');
-    
-    let endpoint: string;
-    if (userRole === 'farmer') {
-      // Farmers use the enhanced profile endpoint with flattened data structure
-      endpoint = '/users/me';
-    } else {
-      // Other roles use the standard auth profile endpoint
-      endpoint = '/auth/profile';
+
+  const { full_name, phone, profile, ...farmerFields } = profileData;
+  const account: Pick<ProfileUpdate, 'full_name' | 'phone' | 'profile'> = {};
+  if (full_name !== undefined) account.full_name = full_name;
+  if (phone !== undefined) account.phone = phone;
+  if (profile !== undefined) account.profile = profile;
+
+  const hasFarmerFields = Object.keys(farmerFields).length > 0;
+  if (hasFarmerFields) {
+    if (localStorage.getItem('role') !== 'farmer') {
+      throw new Error('Only farmers have farmer profile fields');
     }
-    
-    const response = await apiClient.put(endpoint, profileData);
-    
-    const updatedUser = extractData<User>(response);
-    
-    // Update user data in localStorage
-    if (updatedUser) {
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-      // Update role if it changed
-      if (updatedUser.role) {
-        localStorage.setItem('role', updatedUser.role);
-      }
-      // Update id if it changed
-      if (updatedUser.id) {
-        localStorage.setItem('id', updatedUser.id);
-      }
-    }
-    
-    return updatedUser;
-  } catch (error) {
-    console.error('Error updating profile:', error);
-    console.error('Error response:', (error as ApiError).response?.data);
-    throw error;
+    await updateFarmerInformation(farmerFields);
   }
+
+  // Nothing for the account itself: return it as it is now.
+  const response = Object.keys(account).length > 0
+    ? await apiClient.put('/auth/profile', account)
+    : await apiClient.get('/auth/profile');
+  const updatedUser = extractData<User>(response);
+
+  if (updatedUser) {
+    localStorage.setItem('user', JSON.stringify(updatedUser));
+    if (updatedUser.role) localStorage.setItem('role', updatedUser.role);
+    if (updatedUser.id) localStorage.setItem('id', updatedUser.id);
+  }
+
+  return updatedUser;
 }
 
 // Change user password

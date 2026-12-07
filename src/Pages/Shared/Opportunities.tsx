@@ -10,8 +10,8 @@ import {
   type OpportunityMatches, type OpportunityType,
 } from '../../services/opportunitiesService';
 import { GRADES, labelFor, type Grade } from '../../services/marketPricesService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, Spinner, Dialog, Pagination, Table, Td, Tabs,
   type Tone,

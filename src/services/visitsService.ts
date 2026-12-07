@@ -151,8 +151,14 @@ export async function scheduleVisit(visitData: VisitInput): Promise<Visit> {
       throw new Error('Scheduled date/time is required');
     }
 
-    // The API requires agent_id; default to the signed-in user (agents schedule their own visits)
-    const payload = { ...visitData, agent_id: visitData.agent_id || localStorage.getItem('id') };
+    // Agents always schedule their own visits (the API uses their id); anyone
+    // else (admin) must pick the agent.
+    const isAgent = localStorage.getItem('role') === 'agent';
+    const agentId = visitData.agent_id || (isAgent ? localStorage.getItem('id') : null);
+    if (!agentId) {
+      throw new Error('Choose the agent who will make this visit');
+    }
+    const payload = { ...visitData, agent_id: agentId };
     const response = await apiClient.post('/visits', payload);
     return extractData<Visit>(response);
   } catch (error) {

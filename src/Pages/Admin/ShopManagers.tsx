@@ -1,22 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { errorMessage as errMsg } from '../../utils/errorMessage';
 import { Store, Plus, Search, Pencil, Trash2, Power, Users as UsersIcon, UserX, KeyRound, Link2 } from 'lucide-react';
 import {
   listUsersPage, createUser, updateUser, deleteUser, updateUserStatus,
   type CreatedUser, type Pagination as PageMeta, type User, type UserCreate, type UserUpdate,
 } from '../../services/usersService';
 import { getAllShops, type Shop } from '../../services/shopService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
 } from '../../components/Ui/kit';
 
 const PAGE_SIZE = 15;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const errMsg = (e: unknown, fallback: string): string => {
-  const err = e as { message?: string; response?: { data?: { message?: string; errors?: { msg?: string }[] } } } | null | undefined;
-  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
-};
 const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleDateString() : '—');
 
 function useDebounced<T>(value: T, delay = 350): T {

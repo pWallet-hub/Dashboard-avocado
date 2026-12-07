@@ -6,13 +6,50 @@ export interface FieldError {
   message: string;
 }
 
+/** An express-validator error as some routes send it verbatim. */
+export interface ValidatorError {
+  msg: string;
+  path?: string;
+  param?: string;
+  location?: string;
+  value?: unknown;
+  type?: string;
+}
+
+/** meta.pagination of a paginated list response (dash-api sendPaginatedResponse). */
+export interface Pagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrev: boolean;
+}
+
+/** Pagination whose page/totalPages/total are always set (a default is filled in when the API sent none). */
+export type BasicPagination = Pick<Pagination, 'page' | 'totalPages' | 'total'> & Partial<Pagination>;
+
+/** `{ data, pagination }` as returned by the `list…Page` helpers. Pagination is `{}` when the API sent none. */
+export interface Page<T> {
+  data: T[];
+  pagination: Partial<Pagination>;
+}
+
+/** The older `{ currentPage, totalPages, totalItems, itemsPerPage }` shape some list helpers return. */
+export interface ListPageInfo {
+  currentPage: number;
+  totalPages: number;
+  totalItems: number;
+  itemsPerPage: number;
+}
+
 /** The standard API envelope: { success, data, message, errors, meta }. */
 export interface ApiEnvelope<T = unknown> {
   success: boolean;
   data: T;
   message?: string;
-  errors?: Array<FieldError | string>;
-  meta?: Record<string, unknown>;
+  errors?: Array<FieldError | ValidatorError | string>;
+  meta?: { pagination?: Pagination; [k: string]: unknown };
 }
 
 /** Every rejected API call is an Error that still carries the HTTP response. */
@@ -258,6 +295,58 @@ export const extractData = <T = unknown>(response: AxiosResponse | undefined): T
     return response.data.data as T;
   }
   return response as T;
+};
+
+/**
+ * `{ data, pagination }` from a paginated list response. `data` is [] when the
+ * payload is not an array; pagination is meta.pagination ({} when absent).
+ */
+export const extractPage = <T>(response: AxiosResponse<Partial<ApiEnvelope<unknown>>> | undefined): Page<T> => {
+  const body = response?.data;
+  const data = body?.data;
+  return {
+    data: Array.isArray(data) ? (data as T[]) : [],
+    pagination: body?.meta?.pagination || {},
+  };
+};
+
+/**
+ * `{ data, pagination }` in the older ListPageInfo shape, read from meta.pagination.
+ * Falls back to one page holding `data` when the API sent no pagination.
+ */
+export const extractListPage = <T>(
+  response: AxiosResponse<Partial<ApiEnvelope<unknown>>> | undefined,
+  requested: { page?: number; limit?: number } = {}
+): { data: T[]; pagination: ListPageInfo } => {
+  const { data, pagination } = extractPage<T>(response);
+  return {
+    data,
+    pagination: {
+      currentPage: pagination.page ?? requested.page ?? 1,
+      totalPages: pagination.totalPages ?? 1,
+      totalItems: pagination.total ?? data.length,
+      itemsPerPage: pagination.limit ?? requested.limit ?? data.length,
+    },
+  };
+};
+
+/**
+ * Every item of a paginated list: calls `fetchPage(1)`, `fetchPage(2)`, … until
+ * meta.pagination says there is no next page (or the API sent none). Stops after
+ * `maxPages` requests as a safety net.
+ */
+export const fetchAllPages = async <T>(
+  fetchPage: (page: number) => Promise<AxiosResponse<Partial<ApiEnvelope<unknown>>>>,
+  maxPages = 50
+): Promise<T[]> => {
+  const items: T[] = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const { data, pagination } = extractPage<T>(await fetchPage(page));
+    items.push(...data);
+    const more = pagination.hasNext ?? (pagination.totalPages !== undefined && page < pagination.totalPages);
+    if (!more || data.length === 0) break;
+  }
+  return items;
 };
 
 export default apiClient;

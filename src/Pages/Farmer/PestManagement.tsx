@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bug } from 'lucide-react';
 import { createPestManagementRequest, type PestSeverity, type ServiceRequest } from '../../services/serviceRequestsService';
-import { getFarmerInformation, type FarmerInformation, type FarmerUserInfo } from '../../services/farmer-information';
+import { getFarmerInformation, type FarmerUserInfo } from '../../services/farmer-information';
 import { uploadMultiple } from '../../services/uploadService';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import { Page, PageHeader, Card, Button, Field, inputClass, textareaClass } from '../../components/Ui/kit';
 import { PhotoPicker, RequestSubmitted } from './FarmerBits';
-import { isoDay, farmLocationFromProfile, errMsg, uploadPhotos, type FarmLocationValue } from './farmerShared';
+import { isoDay, farmLocationFromProfile, errMsg, uploadPhotos, type FarmLocationValue, farmerInfoBody } from './farmerShared';
 
 const diseases = [
   { disease: "Root Rot (Phytophthora Root Rot)", symptoms: "Wilting, leaf yellowing, twig dieback, root decay with brown/black rot, stunted trees" },
@@ -116,8 +116,7 @@ export default function PestManagement() {
   useEffect(() => {
     getFarmerInformation()
       .then((res) => {
-        // Older API versions sent the record without the envelope.
-        const d = (res?.data || res) as Partial<FarmerInformation> | undefined;
+        const d = farmerInfoBody(res);
         setInfo({ user: d?.user_info || null, location: farmLocationFromProfile(d?.farmer_profile) });
       })
       .catch(() => {});

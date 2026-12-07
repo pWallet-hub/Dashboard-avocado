@@ -3,8 +3,8 @@ import { ShoppingBag, Plus, Search, Pencil, Trash2, Eye, ImagePlus, X, RefreshCw
 import { addToShopInventory, updateShopInventory, deleteInventoryItem, type InventoryItemInput } from '../../services/marketStorageService';
 import { uploadMultiple, type UploadedFile } from '../../services/uploadService';
 import type { Product } from '../../services/productsService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner,
   Table, Td, Dialog, Pagination,

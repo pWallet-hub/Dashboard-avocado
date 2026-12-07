@@ -6,7 +6,7 @@ import {
 } from '../../../services/diseasesService';
 import type { Pagination as PageMeta } from '../../../services/farmsService';
 import type { ApiError } from '../../../services/apiClient';
-import { useToast } from '../../../components/Ui/Toast';
+import { useToast } from '../../../components/Ui/useToast';
 import { Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination } from '../../../components/Ui/kit';
 import { SEVERITIES, OUTBREAK_STATUSES, SEVERITY_TONES, OUTBREAK_TONES, cap, fmtDate, clean } from './shared';
 

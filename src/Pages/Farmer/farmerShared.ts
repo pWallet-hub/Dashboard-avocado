@@ -5,6 +5,8 @@ import type { Tone } from '../../components/Ui/kit';
 import type { AuthUser } from '../../services/authService';
 import type { ServiceStatus } from '../../services/serviceRequestsService';
 import type { UploadedFile } from '../../services/uploadService';
+import type { ApiEnvelope } from '../../services/apiClient';
+import type { FarmerInformation } from '../../services/farmer-information';
 
 export const SERVICE_TYPE_LABELS: Record<string, string> = {
   harvest: 'Harvesting day',
@@ -139,10 +141,10 @@ export const formatLocation = (loc: LocationLike | null | undefined): string => 
   return parts.length ? parts.join(', ') : '—';
 };
 
-/** The message to show for a failed call: the API's message, else the error's, else `fallback`. */
+/** The message to show for a failed call (apiClient builds it from the API response), else `fallback`. */
 export const errMsg = (e: unknown, fallback = 'Something went wrong'): string => {
-  const err = e as { response?: { data?: { message?: string } }; message?: string } | null | undefined;
-  return err?.response?.data?.message || err?.message || fallback;
+  const err = e as { message?: string } | null | undefined;
+  return err?.message || fallback;
 };
 
 export interface ShopCategory {
@@ -182,3 +184,15 @@ export async function uploadPhotos(files: File[], uploadMultiple: UploadMultiple
   const list = res?.data?.files || [];
   return list.map((f) => f.url).filter(Boolean);
 }
+
+/**
+ * The record from getFarmerInformation(). Older API versions sent it without the
+ * { success, data } envelope, so accept either shape.
+ */
+export const farmerInfoBody = (
+  res: ApiEnvelope<FarmerInformation> | Partial<FarmerInformation> | null | undefined,
+): Partial<FarmerInformation> | undefined => {
+  if (!res) return undefined;
+  if ('data' in res && res.data) return res.data;
+  return res as Partial<FarmerInformation>;
+};

@@ -4,7 +4,7 @@ import { createOrder, updateOrder, updateOrderStatus, type Order, type PaymentMe
 import type { Shop } from '../../services/shopService';
 import type { Product } from '../../services/productsService';
 import type { Customer } from '../../services/marketStorageService';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import { Button, Dialog, Field, inputClass } from '../../components/Ui/kit';
 import { rwf, humanize, errMsg, PAYMENT_METHODS } from './shopCommon';
 

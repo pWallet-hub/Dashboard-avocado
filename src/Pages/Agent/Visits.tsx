@@ -5,8 +5,8 @@ import {
 } from '../../services/visitsService';
 import { listFarms, type Farm, type Pagination as PageInfo } from '../../services/farmsService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem, type Tone,

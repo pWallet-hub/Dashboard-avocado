@@ -335,29 +335,40 @@ export type ShopExportRow = Pick<Shop, 'id' | 'shopName' | 'description' | 'prov
   createdAt: string;
 };
 
+/** One CSV cell: quoted when it holds a comma, quote or newline (RFC 4180); formulas defused. */
+export const csvCell = (v: unknown): string => {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** The shops as CSV text (header row first). */
+export const shopsToCsv = (shops: ShopExportRow[]): string =>
+  [
+    ['ID', 'Shop Name', 'Description', 'Province', 'District', 'Owner Name', 'Owner Email', 'Owner Phone', 'Created At'].join(','),
+    ...shops.map((shop) =>
+      [
+        shop.id,
+        shop.shopName,
+        shop.description,
+        shop.province,
+        shop.district,
+        shop.ownerName,
+        shop.ownerEmail,
+        shop.ownerPhone,
+        shop.createdAt ? new Date(shop.createdAt).toLocaleDateString() : '',
+      ].map(csvCell).join(',')
+    ),
+  ].join('\n');
+
 /**
- * Export shops data to Excel format
+ * Download the shops as a CSV file.
  * @param shops - Shops data to export
  */
 export const exportShopsToExcel = (shops: ShopExportRow[]): void => {
-  // This is a placeholder for Excel export functionality
-  // You can integrate a library like xlsx or export-to-csv
-  const csvContent = [
-    ['ID', 'Shop Name', 'Description', 'Province', 'District', 'Owner Name', 'Owner Email', 'Owner Phone', 'Created At'].join(','),
-    ...shops.map(shop => [
-      shop.id,
-      shop.shopName,
-      shop.description,
-      shop.province,
-      shop.district,
-      shop.ownerName,
-      shop.ownerEmail,
-      shop.ownerPhone,
-      new Date(shop.createdAt).toLocaleDateString()
-    ].join(','))
-  ].join('\n');
+  const csvContent = shopsToCsv(shops);
 
-  const blob = new Blob([csvContent], { type: 'text/csv' });
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

@@ -28,12 +28,19 @@ export async function uploadSingle(file: File | Blob): Promise<ApiEnvelope<Uploa
   return response.data; // keep full structure { success, data: { url, ... } }
 }
 
-export async function uploadMultiple(files: ArrayLike<File | Blob> & Iterable<File | Blob>): Promise<ApiEnvelope<{ files: UploadedFile[] }>> {
+/** POST /upload/multiple answers { success, data: { files: [...] } }. */
+export type UploadMultipleResponse = ApiEnvelope<{ files: UploadedFile[] }>;
+
+/** The API takes at most this many files per /upload/multiple request. */
+export const MAX_FILES_PER_UPLOAD = 5;
+
+export async function uploadMultiple(files: ArrayLike<File | Blob> & Iterable<File | Blob>): Promise<UploadMultipleResponse> {
   if (!files || files.length === 0) throw new Error('At least one file is required');
+  if (files.length > MAX_FILES_PER_UPLOAD) throw new Error(`At most ${MAX_FILES_PER_UPLOAD} files can be uploaded at once`);
   const formData = new FormData();
   for (const f of files) formData.append('files', f);
 
-  const response = await apiClient.post<ApiEnvelope<{ files: UploadedFile[] }>>('/upload/multiple', formData, {
+  const response = await apiClient.post<UploadMultipleResponse>('/upload/multiple', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
   return response.data;

@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ToastContext, type ToastApi } from './useToast';
 
 type ToastType = 'success' | 'error' | 'info';
 
@@ -7,17 +8,6 @@ interface ToastItem {
   message: ReactNode;
   type: ToastType;
 }
-
-/** Show a toast; returns its id. duration is in ms (default 4000). */
-type ShowToast = (message: ReactNode, duration?: number) => number;
-
-export interface ToastApi {
-  success: ShowToast;
-  error: ShowToast;
-  info: ShowToast;
-}
-
-const ToastContext = createContext<ToastApi | null>(null);
 
 let idCounter = 0;
 
@@ -67,10 +57,4 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       </div>
     </ToastContext.Provider>
   );
-}
-
-export function useToast(): ToastApi {
-  const ctx = useContext(ToastContext);
-  if (!ctx) throw new Error('useToast must be used within a ToastProvider');
-  return ctx;
 }

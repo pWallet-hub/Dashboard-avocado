@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { errorMessage as errMsg } from '../../utils/errorMessage';
 import { Link } from 'react-router-dom';
 import { UserCog, Plus, Search, Pencil, Trash2, Power, KeyRound, IdCard, ShieldCheck, Users as UsersIcon, UserX, Copy } from 'lucide-react';
 import {
   listUsersPage, createUser, updateUser, deleteUser, updateUserStatus, updateUserRole, resetUserPassword,
   type Pagination as PageInfo, type User, type UserRole, type UserStatus,
 } from '../../services/usersService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
   type Tone,
@@ -21,12 +22,6 @@ const ROLES: { value: UserRole; label: string; tone: Tone }[] = [
   { value: 'shop_manager', label: 'Shop manager', tone: 'amber' },
 ];
 const roleLabel = (r: string) => ROLES.find((x) => x.value === r)?.label || r;
-/** Error shape this page reads: an ApiError whose envelope may carry express-validator style errors. */
-type ErrorLike = { message?: string; response?: { data?: { errors?: Array<{ msg?: string }>; message?: string } } } | null | undefined;
-const errMsg = (e: unknown, fallback: string): string => {
-  const err = e as ErrorLike;
-  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
-};
 const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleDateString() : '—');
 interface UserForm {
   full_name: string;

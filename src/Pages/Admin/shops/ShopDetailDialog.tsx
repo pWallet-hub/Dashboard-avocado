@@ -4,8 +4,8 @@ import {
   getShopWallet, getShopAnalytics, topUpShopWallet, updateShopSellingPermission,
   type Shop, type ShopAnalytics, type ShopWalletTopup, type ShopWalletTransaction,
 } from '../../../services/shopService';
-import { useToast } from '../../../components/Ui/Toast';
-import { useConfirm } from '../../../components/Ui/ConfirmDialog';
+import { useToast } from '../../../components/Ui/useToast';
+import { useConfirm } from '../../../components/Ui/useConfirm';
 import { Dialog, Badge, Button, Field, inputClass, Spinner, Table, Td, EmptyState, ErrorState } from '../../../components/Ui/kit';
 import { errMsg, rwf, fmtDate, PAYMENT_METHODS, type PaymentMethod } from './utils';
 

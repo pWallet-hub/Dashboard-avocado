@@ -183,7 +183,8 @@ export async function updateDiseaseRegistryEntry(diseaseId: string, diseaseData:
   }
 }
 
-// Delete a disease registry entry (admin)
+// Deactivate a disease registry entry (admin). DELETE only sets is_active = false:
+// the row (and the cases that point to it) stay; returns the updated entry.
 export async function deleteDiseaseRegistryEntry(diseaseId: string): Promise<DiseaseRegistryEntry> {
   try {
     if (!diseaseId) {

@@ -5,8 +5,8 @@ import {
   type Farm, type FarmInput, type FarmStatus, type FarmsOverview, type Pagination as PageInfo,
 } from '../../services/farmsService';
 import { listUsersPage, type User } from '../../services/usersService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
@@ -144,7 +144,7 @@ const AdminFarms = () => {
     if (form.tree_count !== '' && (!Number.isInteger(Number(form.tree_count)) || Number(form.tree_count) < 0)) {
       return toast.error('Tree count must be a whole number');
     }
-    const payload: Omit<FarmInput, 'notes'> & { notes: string | null } = {
+    const payload: FarmInput = {
       farm_name: form.farm_name.trim(),
       status: form.status,
       notes: form.notes.trim() || null,
@@ -162,10 +162,10 @@ const AdminFarms = () => {
     try {
       if (editing === 'new') {
         // FarmInput has no null notes, but the API stores null to clear them.
-        await createFarm({ ...payload, farmer_id: form.farmer_id } as FarmInput);
+        await createFarm({ ...payload, farmer_id: form.farmer_id });
         toast.success('Farm registered');
       } else {
-        await updateFarm(editing.id, payload as FarmInput);
+        await updateFarm(editing.id, payload);
         toast.success('Farm updated');
       }
       setEditing(null);

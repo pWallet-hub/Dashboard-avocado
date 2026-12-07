@@ -1,4 +1,4 @@
-import apiClient, { extractData, type ApiError } from './apiClient';
+import apiClient, { extractData, extractPage, fetchAllPages, type ApiError, type Page } from './apiClient';
 import type { DiseaseSeverity } from './diseasesService';
 
 /**
@@ -98,17 +98,28 @@ export async function listFarmTrees(farmId: string): Promise<TreeRecord[]> {
       throw new Error('Farm ID is required');
     }
 
-    const response = await apiClient.get(`/trees/farm/${farmId}`);
-    const extractedData = extractData<TreeRecord[] | { data?: TreeRecord[] } | null>(response);
-
-    if (Array.isArray(extractedData)) {
-      return extractedData;
-    } else if (extractedData && Array.isArray(extractedData.data)) {
-      return extractedData.data;
-    }
-    return [];
+    // The API pages these (20 by default): read every page.
+    return await fetchAllPages<TreeRecord>((page) =>
+      apiClient.get(`/trees/farm/${farmId}`, { params: { page, limit: 100 } })
+    );
   } catch (error) {
     console.error('Error in listFarmTrees:', error);
+    throw new Error(errorMessage(error, 'Failed to load tree records'));
+  }
+}
+
+// One page of a farm's tree records, with meta.pagination.
+export async function listFarmTreesPage(
+  farmId: string,
+  options: { page?: number; limit?: number } = {}
+): Promise<Page<TreeRecord>> {
+  if (!farmId) throw new Error('Farm ID is required');
+  try {
+    const params: Record<string, number> = {};
+    if (options.page) params.page = options.page;
+    if (options.limit) params.limit = options.limit;
+    return extractPage<TreeRecord>(await apiClient.get(`/trees/farm/${farmId}`, { params }));
+  } catch (error) {
     throw new Error(errorMessage(error, 'Failed to load tree records'));
   }
 }

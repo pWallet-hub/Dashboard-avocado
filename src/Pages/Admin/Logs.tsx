@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FileText, Download, Trash2, RefreshCw, AlertCircle, AlertTriangle, Info, CalendarDays } from 'lucide-react';
 import { listLogs, exportLogs, getLogStatistics, cleanupLogs, type LogEntry, type LogList, type LogStatistics } from '../../services/logsService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
   type Tone,

@@ -6,24 +6,12 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { RWANDA_CENTER, RWANDA_BOUNDS } from '../../utils/rwanda';
-import type { FarmStatus } from '../../services/farmsService';
+import { STATUS_COLORS, escapeHtml } from './mapUtils';
 import type { FarmMapFeature, FarmMapProperties } from '../../services/landService';
 
 /** A farm's GPS point ([lng, lat]). */
 type PointFeature = FarmMapFeature & { geometry: { type: 'Point'; coordinates: [number, number] } };
 const isPoint = (f: FarmMapFeature): f is PointFeature => f.geometry?.type === 'Point';
-
-export const STATUS_COLORS: Record<FarmStatus, string> = {
-  producing: '#15803d',
-  harvesting: '#16a34a',
-  growing: '#2563eb',
-  planted: '#0891b2',
-  preparing: '#a16207',
-  dormant: '#64748b',
-};
-
-const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escapeHtml = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 
 const dotIcon = (color: string, selected: boolean) =>
   L.divIcon({

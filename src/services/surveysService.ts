@@ -1,5 +1,5 @@
 import apiClient, { extractData, type ApiError } from './apiClient';
-import type { PaginationMeta } from './productsService';
+import type { Pagination as PaginationMeta } from './apiClient';
 
 /**
  * Farmer surveys and the survey / member-register Excel import (dash-api /api/surveys).
@@ -53,6 +53,8 @@ export interface ImportCounts {
 export interface ImportSheet {
   name: string;
   rows: number;
+  /** Set when the sheet was not imported (e.g. no recognisable header row). */
+  skipped_reason?: string;
   note?: string;
 }
 

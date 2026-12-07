@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ShoppingCart, ShoppingBag, Package, Search, Eye, Plus } from 'lucide-react';
 import { getAllProducts, type PaginationMeta, type Product } from '../../services/productsService';
 import { addCartItem, getCart } from '../../services/cartService';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import { Page, PageHeader, Card, Badge, Button, inputClass, EmptyState, ErrorState, Spinner, Pagination, Tabs } from '../../components/Ui/kit';
 import { rwf, errMsg, SHOP_CATEGORIES, categoryLabel } from './farmerShared';
 

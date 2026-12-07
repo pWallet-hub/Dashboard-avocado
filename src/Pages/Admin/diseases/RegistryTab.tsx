@@ -9,8 +9,8 @@ import {
 } from '../../../services/diseasesService';
 import type { Pagination as PageMeta } from '../../../services/farmsService';
 import type { ApiError } from '../../../services/apiClient';
-import { useToast } from '../../../components/Ui/Toast';
-import { useConfirm } from '../../../components/Ui/ConfirmDialog';
+import { useToast } from '../../../components/Ui/useToast';
+import { useConfirm } from '../../../components/Ui/useConfirm';
 import { Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination } from '../../../components/Ui/kit';
 import { clean } from './shared';
 

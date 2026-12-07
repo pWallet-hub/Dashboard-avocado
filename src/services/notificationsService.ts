@@ -1,5 +1,5 @@
 import apiClient, { extractData } from './apiClient';
-import type { Pagination } from './farmsService';
+import type { Pagination } from './apiClient';
 
 /** ISO 8601 timestamp as sent by the API. */
 type Timestamp = string;

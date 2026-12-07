@@ -11,7 +11,7 @@ import type { FarmerVerificationStatus } from '../../services/farmer-information
 import type { ApiError } from '../../services/apiClient';
 import type { FarmerLocation, LocationKey } from './agentHelpers';
 import { LocationFields } from './Farms';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, type Tone,
@@ -105,11 +105,10 @@ export default function FarmerList() {
     setError(null);
     try {
       const res = await listUsersPage('farmers', { page, limit: PAGE_SIZE, search: debounced || undefined, status: status || undefined });
-      setFarmers(res.data as FarmerUser[]); // /users/farmers flattens the farmer profile onto each user
+      setFarmers(res.data);
       setPagination({ page: res.pagination.page || page, totalPages: res.pagination.totalPages || 1, total: res.pagination.total ?? res.data.length });
     } catch (err) {
-      const apiErr = err as ApiError;
-      setError(apiErr.response?.data?.message || apiErr.message || 'Failed to load farmers');
+      setError((err as ApiError).message || 'Failed to load farmers');
     } finally {
       setLoading(false);
     }
@@ -150,7 +149,7 @@ export default function FarmerList() {
       let totalPages = 1;
       do {
         const res = await listUsersPage('farmers', { page: p, limit: 100, search: debounced || undefined, status: status || undefined });
-        rows.push(...(res.data as FarmerUser[]));
+        rows.push(...res.data);
         totalPages = res.pagination.totalPages || 1;
         p += 1;
       } while (p <= totalPages && p <= 50);
@@ -183,8 +182,7 @@ export default function FarmerList() {
       XLSX.writeFile(wb, `farmers_${new Date().toISOString().slice(0, 10)}.xlsx`);
       toast.success(`Exported ${rows.length} farmer${rows.length === 1 ? '' : 's'}`);
     } catch (err) {
-      const apiErr = err as ApiError;
-      toast.error(apiErr.response?.data?.message || apiErr.message || 'Export failed');
+      toast.error((err as ApiError).message || 'Export failed');
     } finally {
       setExporting(false);
     }
@@ -238,11 +236,8 @@ export default function FarmerList() {
       load();
       loadCounts();
     } catch (err) {
-      const apiErr = err as ApiError;
-      const data = apiErr.response?.data;
-      // express-validator errors: [{ msg, path, ... }]
-      const detail = Array.isArray(data?.errors) && data.errors.length ? (data.errors as { msg?: string }[]).map((x) => x.msg).join('; ') : null;
-      toast.error(detail || data?.message || apiErr.message || 'Failed to register farmer');
+      // apiClient already joins express-validator field errors into the message.
+      toast.error((err as ApiError).message || 'Failed to register farmer');
     } finally {
       setSaving(false);
     }

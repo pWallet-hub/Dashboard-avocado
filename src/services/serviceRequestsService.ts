@@ -1,5 +1,4 @@
-import apiClient, { extractData, type ApiEnvelope, type ApiError } from './apiClient';
-import type { Pagination } from './usersService';
+import apiClient, { extractData, type ApiEnvelope, type ApiError, type BasicPagination } from './apiClient';
 
 /**
  * Service requests: harvest, pest management, property evaluation, harvesting
@@ -208,8 +207,8 @@ export interface ServiceRequest {
   agent?: RequestParty | null;
 }
 
-/** meta.pagination, or { page: 1, totalPages: 1, total: 0 } when the API sent none. */
-export type ListPagination = Pick<Pagination, 'page' | 'totalPages' | 'total'> & Partial<Pagination>;
+/** meta.pagination (shared Pagination), or { page: 1, totalPages: 1, total: 0 } when the API sent none. */
+export type ListPagination = BasicPagination;
 
 export interface ServiceRequestPage {
   data: ServiceRequest[];
@@ -355,10 +354,10 @@ export interface PropertyApprovalInput {
   specialist_required?: boolean;
 }
 
+/** Body of PUT /:id/assign: the API reads agent_id and scheduled_date only. */
 export interface PropertyAssignInput {
   agent_id: string;
-  notes?: string;
-  expected_completion_date?: string;
+  scheduled_date?: string;
 }
 
 export interface PropertyCompletionInput {
@@ -402,18 +401,16 @@ export interface VisitScheduleInput {
   farmer_instructions?: string;
 }
 
+/** Body of PUT /:id/reschedule-visit (the API records who rescheduled and notifies the farmer itself). */
 export interface VisitRescheduleInput {
   new_visit_date: string;
   new_visit_time?: string;
   reason: string;
-  rescheduled_by?: string;
-  farmer_notified?: boolean;
 }
 
+/** PUT /:id/cancel stores the reason in the request notes. */
 export interface CancellationInput {
   cancellation_reason: string;
-  cancelled_by?: string;
-  refund_applicable?: boolean;
 }
 
 export interface PestManagementInput {
@@ -466,52 +463,8 @@ export interface IPMRoutineInput {
 /** The list envelope; on 404/500 some list helpers return { success: false, data: [], message } instead. */
 export type ServiceRequestListResponse = ApiEnvelope<ServiceRequest[]> & { total?: number };
 
-/** Older (pre-Prisma) field names getAllServiceRequests still looks for. */
-interface LegacyRequestFields {
-  farmerName?: string;
-  farmerPhone?: string;
-  farmerEmail?: string;
-  farmerLocation?: string;
-  submittedAt?: string;
-  visitStartDate?: string;
-  visit_start_date?: string;
-  visitEndDate?: string;
-  visit_end_date?: string;
-  irrigationSource?: string;
-  irrigation_source?: string;
-  irrigationTiming?: string;
-  irrigation_timing?: string;
-  soilTesting?: string;
-  soil_testing?: string;
-  evaluationPurpose?: string;
-  evaluation_purpose?: string;
-  workersNeeded?: unknown;
-  equipmentNeeded?: unknown;
-  treesToHarvest?: unknown;
-  harvestDateFrom?: unknown;
-  harvestDateTo?: unknown;
-  hassBreakdown?: unknown;
-  harvestImages?: unknown;
-  pest_type?: unknown;
-  pestType?: unknown;
-  affected_area?: unknown;
-  affectedArea?: unknown;
-  severity_level?: unknown;
-  severityLevel?: unknown;
-  treatment_method?: unknown;
-  treatmentMethod?: unknown;
-  estimated_cost?: unknown;
-  estimatedCost?: unknown;
-}
-
-type LegacyServiceRequest = ServiceRequest & LegacyRequestFields;
-
 /** Errors from apiClient; config is only set on raw axios errors. */
 type RequestError = ApiError & { config?: { url?: string } };
-
-/** The old API sent farmer_id populated with the user; the current one sends the id string. */
-const populatedFarmer = (farmerId: unknown): { full_name?: string; phone?: string; email?: string } | undefined =>
-  farmerId && typeof farmerId === 'object' ? farmerId : undefined;
 
 // Get all service requests (using property evaluation endpoint as per requirement)
 export async function listServiceRequests(options: ServiceRequestListOptions = {}): Promise<ServiceRequest[]> {
@@ -655,7 +608,7 @@ export async function listServiceRequestsForFarmerPage(farmerId: string, options
   const body: Partial<ApiEnvelope<ServiceRequest[]>> = response.data || {};
   return {
     data: Array.isArray(body.data) ? body.data : [],
-    pagination: (body.meta?.pagination as ListPagination | undefined) || { page: 1, totalPages: 1, total: 0 },
+    pagination: body.meta?.pagination || { page: 1, totalPages: 1, total: 0 },
   };
 }
 
@@ -688,7 +641,7 @@ export async function listServiceRequestsForAgentPage(agentId: string, options: 
   const body: Partial<ApiEnvelope<ServiceRequest[]>> = response.data || {};
   return {
     data: Array.isArray(body.data) ? body.data : [],
-    pagination: (body.meta?.pagination as ListPagination | undefined) || { page: 1, totalPages: 1, total: 0 },
+    pagination: body.meta?.pagination || { page: 1, totalPages: 1, total: 0 },
   };
 }
 
@@ -748,8 +701,6 @@ export async function getHarvestRequestsForCurrentAgent(options: ServiceRequestL
 // Get all harvest requests with improved error handling
 export async function listHarvestRequests(options: ServiceRequestListOptions = {}): Promise<ServiceRequestListResponse> {
   try {
-    console.log('🔄 Calling harvest requests API...');
-    
     const params: Record<string, unknown> = {};
     if (options.page) params.page = options.page;
     if (options.limit) params.limit = options.limit;
@@ -759,21 +710,10 @@ export async function listHarvestRequests(options: ServiceRequestListOptions = {
     if (options.harvest_date_to) params.harvest_date_to = options.harvest_date_to;
     if (options.agent_id) params.agent_id = options.agent_id; // Add agent_id filter
     
-    console.log('📤 Request params:', params);
-    
     const response = await apiClient.get<ServiceRequestListResponse>('/service-requests/harvest', { params });
-    console.log('📥 Raw API response:', response);
     
     // Handle different response structures
     if (response.data) {
-      console.log('📊 Response data structure:', {
-        type: typeof response.data,
-        hasSuccess: 'success' in response.data,
-        hasData: 'data' in response.data,
-        isArray: Array.isArray(response.data),
-        keys: Object.keys(response.data)
-      });
-      
       return response.data; // Return the full response structure
     }
     
@@ -782,12 +722,6 @@ export async function listHarvestRequests(options: ServiceRequestListOptions = {
   } catch (error) {
     const err = error as RequestError;
     console.error('❌ Error fetching harvest requests:', error);
-    console.error('Error details:', {
-      message: err.message,
-      status: err.response?.status,
-      statusText: err.response?.statusText,
-      data: err.response?.data
-    });
     
     // Return consistent error structure for fallback handling
     if (err.response?.status === 404) {
@@ -1081,11 +1015,8 @@ export async function assignAgentToPropertyEvaluation(requestId: string, agentDa
     throw new Error("Agent ID is required");
   }
 
-  const apiData = {
-    agent_id: agentData.agent_id,
-    assignment_notes: agentData.notes,
-    expected_completion_date: agentData.expected_completion_date
-  };
+  const apiData: PropertyAssignInput = { agent_id: agentData.agent_id };
+  if (agentData.scheduled_date) apiData.scheduled_date = agentData.scheduled_date;
 
   const response = await apiClient.put(`/service-requests/${requestId}/assign`, apiData);
   return extractData<ServiceRequest>(response);
@@ -1235,12 +1166,10 @@ export async function rescheduleEvaluationVisit(requestId: string, rescheduleDat
     throw new Error("New visit date and reason are required");
   }
 
-  const apiData = {
+  const apiData: VisitRescheduleInput = {
     new_visit_date: rescheduleData.new_visit_date,
     new_visit_time: rescheduleData.new_visit_time,
     reason: rescheduleData.reason,
-    rescheduled_by: rescheduleData.rescheduled_by,
-    farmer_notified: rescheduleData.farmer_notified || false
   };
 
   const response = await apiClient.put(`/service-requests/${requestId}/reschedule-visit`, apiData);
@@ -1259,13 +1188,7 @@ export async function cancelPropertyEvaluationRequest(requestId: string, cancell
     throw new Error("Cancellation reason is required");
   }
 
-  const apiData = {
-    cancellation_reason: cancellationData.cancellation_reason,
-    cancelled_by: cancellationData.cancelled_by,
-    refund_applicable: cancellationData.refund_applicable || false
-  };
-
-  const response = await apiClient.put(`/service-requests/${requestId}/cancel`, apiData);
+  const response = await apiClient.put(`/service-requests/${requestId}/cancel`, { notes: cancellationData.cancellation_reason });
   return extractData<ServiceRequest>(response);
 }
 
@@ -1379,8 +1302,6 @@ export async function createPestManagementRequest(requestData: PestManagementInp
  */
 export async function listPestManagementRequests(options: ServiceRequestListOptions = {}): Promise<ServiceRequestListResponse> {
   try {
-    console.log('🔄 Fetching pest management requests...');
-    
     const params: Record<string, unknown> = {};
     if (options.page) params.page = options.page;
     if (options.limit) params.limit = options.limit;
@@ -1389,23 +1310,10 @@ export async function listPestManagementRequests(options: ServiceRequestListOpti
     if (options.severity_level) params.severity_level = options.severity_level;
     if (options.farmer_id) params.farmer_id = options.farmer_id;
     
-    console.log('📤 Request params:', params);
-    
     const response = await apiClient.get<ServiceRequestListResponse>('/service-requests/pest-management', { params });
-    console.log('📥 Pest management requests response:', response);
     
     // Handle different response structures from the API
     if (response.data) {
-      console.log('📊 Response data structure:', {
-        type: typeof response.data,
-        hasSuccess: 'success' in response.data,
-        hasMessage: 'message' in response.data,
-        hasData: 'data' in response.data,
-        isArray: Array.isArray(response.data),
-        keys: Object.keys(response.data),
-        dataLength: response.data.data ? response.data.data.length : 'N/A'
-      });
-      
       return response.data;
     }
     
@@ -1419,13 +1327,6 @@ export async function listPestManagementRequests(options: ServiceRequestListOpti
   } catch (error) {
     const err = error as RequestError;
     console.error('❌ Error fetching pest management requests:', error);
-    console.error('Error details:', {
-      message: err.message,
-      status: err.response?.status,
-      statusText: err.response?.statusText,
-      data: err.response?.data,
-      url: err.config?.url
-    });
     
     // Return consistent error structure instead of throwing for better UI handling
     if (err.response?.status === 404) {
@@ -1606,158 +1507,7 @@ export async function cancelPestManagementRequest(requestId: string, cancellatio
   }
 }
 
-// Helper function to get all service requests from different endpoints
-export async function getAllServiceRequests(options: ServiceRequestListOptions = {}) {
-  const results: {
-    regular: LegacyServiceRequest[];
-    harvest: LegacyServiceRequest[];
-    propertyEvaluation: LegacyServiceRequest[];
-    pestManagement: LegacyServiceRequest[];
-    errors: { type: string; error: string }[];
-  } = {
-    regular: [],
-    harvest: [],
-    propertyEvaluation: [],
-    pestManagement: [],
-    errors: []
-  };
-
-  // Try to get property evaluation requests (replacing regular service requests)
-  try {
-    results.regular = await listServiceRequests(options);
-  } catch (error) {
-    const err = error as RequestError;
-    console.error('Failed to fetch property evaluation requests:', err.message);
-    results.errors.push({ type: 'regular', error: err.message });
-  }
-
-  // Try to get harvest requests
-  try {
-    const harvestResponse = await listHarvestRequests(options);
-    // Untyped fallback chain kept as it was: the envelope's data, else the body itself.
-    results.harvest = (harvestResponse?.data || harvestResponse || []) as LegacyServiceRequest[];
-  } catch (error) {
-    const err = error as RequestError;
-    console.error('Failed to fetch harvest requests:', err.message);
-    results.errors.push({ type: 'harvest', error: err.message });
-  }
-
-  // Try to get property evaluation requests (for consistency)
-  try {
-    results.propertyEvaluation = await getPropertyEvaluationRequests(options);
-  } catch (error) {
-    const err = error as RequestError;
-    console.error('Failed to fetch property evaluation requests:', err.message);
-    results.errors.push({ type: 'propertyEvaluation', error: err.message });
-  }
-
-  // Try to get pest management requests
-  try {
-    const pestResponse = await listPestManagementRequests(options);
-    results.pestManagement = (pestResponse?.data || pestResponse || []) as LegacyServiceRequest[];
-  } catch (error) {
-    const err = error as RequestError;
-    console.error('Failed to fetch pest management requests:', err.message);
-    results.errors.push({ type: 'pestManagement', error: err.message });
-  }
-
-  // Combine all requests with proper formatting
-  const allRequests = [
-    ...(results.regular || []).map(req => ({
-      ...req,
-      service_type: 'property_evaluation',
-      type: 'Property Evaluation',
-      farmerName: populatedFarmer(req.farmer_id)?.full_name || req.farmerName,
-      farmerPhone: populatedFarmer(req.farmer_id)?.phone || req.farmerPhone,
-      farmerEmail: populatedFarmer(req.farmer_id)?.email || req.farmerEmail,
-      farmerLocation: req.location ? 
-        `${req.location.street_address || ''}, ${req.location.city || ''}, ${req.location.province || ''}`.replace(/^,\s*|,\s*$/g, '') 
-        : req.farmerLocation || 'N/A',
-      submittedAt: req.created_at || req.submittedAt,
-      visitStartDate: req.visitStartDate || req.visit_start_date,
-      visitEndDate: req.visitEndDate || req.visit_end_date,
-      irrigationSource: req.irrigationSource || req.irrigation_source,
-      irrigationTiming: req.irrigationTiming || req.irrigation_timing,
-      soilTesting: req.soilTesting || req.soil_testing,
-      evaluationPurpose: req.evaluationPurpose || req.evaluation_purpose,
-      priority: req.priority || 'medium',
-      notes: req.notes || ''
-    })),
-    ...(results.harvest || []).map(req => ({
-      ...req,
-      service_type: 'harvest',
-      type: 'Harvesting Day',
-      farmerName: populatedFarmer(req.farmer_id)?.full_name || req.farmerName,
-      farmerPhone: populatedFarmer(req.farmer_id)?.phone || req.farmerPhone,
-      farmerEmail: populatedFarmer(req.farmer_id)?.email || req.farmerEmail,
-      farmerLocation: req.location ? 
-        `${req.location.village || ''}, ${req.location.cell || ''}, ${req.location.sector || ''}, ${req.location.district || ''}, ${req.location.province || ''}`.replace(/^,\s*|,\s*$/g, '') 
-        : req.farmerLocation || 'N/A',
-      submittedAt: req.created_at || req.submittedAt,
-      workersNeeded: req.workersNeeded || req.harvest_details?.workers_needed,
-      equipmentNeeded: req.equipmentNeeded || req.harvest_details?.equipment_needed,
-      treesToHarvest: req.treesToHarvest || req.harvest_details?.trees_to_harvest,
-      harvestDateFrom: req.harvestDateFrom || req.harvest_details?.harvest_date_from,
-      harvestDateTo: req.harvestDateTo || req.harvest_details?.harvest_date_to,
-      hassBreakdown: req.hassBreakdown || req.harvest_details?.hass_breakdown,
-      harvestImages: req.harvestImages || req.harvest_details?.harvest_images,
-      priority: req.priority || 'medium',
-      notes: req.notes || ''
-    })),
-    ...(results.propertyEvaluation || []).map(req => ({
-      ...req,
-      service_type: 'property_evaluation',
-      type: 'Property Evaluation',
-      farmerName: populatedFarmer(req.farmer_id)?.full_name || req.farmerName,
-      farmerPhone: populatedFarmer(req.farmer_id)?.phone || req.farmerPhone,
-      farmerEmail: populatedFarmer(req.farmer_id)?.email || req.farmerEmail,
-      farmerLocation: req.location ? 
-        `${req.location.street_address || ''}, ${req.location.city || ''}, ${req.location.province || ''}`.replace(/^,\s*|,\s*$/g, '') 
-        : req.farmerLocation || 'N/A',
-      submittedAt: req.created_at || req.submittedAt,
-      visitStartDate: req.visitStartDate || req.visit_start_date,
-      visitEndDate: req.visitEndDate || req.visit_end_date,
-      irrigationSource: req.irrigationSource || req.irrigation_source,
-      irrigationTiming: req.irrigationTiming || req.irrigation_timing,
-      soilTesting: req.soilTesting || req.soil_testing,
-      evaluationPurpose: req.evaluationPurpose || req.evaluation_purpose,
-      priority: req.priority || 'medium',
-      notes: req.notes || ''
-    })),
-    ...(results.pestManagement || []).map(req => ({
-      ...req,
-      service_type: 'pest_management',
-      type: 'Pest Management',
-      farmerName: populatedFarmer(req.farmer_id)?.full_name || req.farmerName,
-      farmerPhone: populatedFarmer(req.farmer_id)?.phone || req.farmerPhone,
-      farmerEmail: populatedFarmer(req.farmer_id)?.email || req.farmerEmail,
-      farmerLocation: req.location ? 
-        `${req.location.street_address || ''}, ${req.location.city || ''}, ${req.location.province || ''}`.replace(/^,\s*|,\s*$/g, '') 
-        : req.farmerLocation || 'N/A',
-      submittedAt: req.created_at || req.submittedAt,
-      pestType: req.pest_type || req.pestType,
-      affectedArea: req.affected_area || req.affectedArea,
-      severityLevel: req.severity_level || req.severityLevel,
-      treatmentMethod: req.treatment_method || req.treatmentMethod,
-      estimatedCost: req.estimated_cost || req.estimatedCost,
-      priority: req.priority || 'medium',
-      notes: req.notes || req.description || ''
-    }))
-  ];
-
-  return {
-    data: allRequests,
-    errors: results.errors,
-    totalRequests: allRequests.length,
-    summary: {
-      regular: results.regular?.length || 0,
-      harvest: results.harvest?.length || 0,
-      propertyEvaluation: results.propertyEvaluation?.length || 0,
-      pestManagement: results.pestManagement?.length || 0
-    }
-  };
-}
-
+// =============================================================================
 // HARVESTING PLAN REQUEST FUNCTIONS
 // =============================================================================
 
@@ -1994,7 +1744,7 @@ export async function listServiceRequestsByType(type: AdminServiceType | string,
   const body: Partial<ApiEnvelope<ServiceRequest[]>> = response.data || {};
   return {
     data: Array.isArray(body.data) ? body.data : [],
-    pagination: (body.meta?.pagination as ListPagination | undefined) || { page: 1, totalPages: 1, total: 0 },
+    pagination: body.meta?.pagination || { page: 1, totalPages: 1, total: 0 },
   };
 }
 

@@ -14,11 +14,11 @@ import {
   type ServiceRequest,
   type ServiceStatus,
 } from '../../services/serviceRequestsService';
-import { getFarmerInformation, type FarmerInformation } from '../../services/farmer-information';
-import { useToast } from '../../components/Ui/Toast';
+import { getFarmerInformation } from '../../services/farmer-information';
+import { useToast } from '../../components/Ui/useToast';
 import { Page, PageHeader, Card, Button, Field, inputClass, textareaClass, Spinner, ErrorState, EmptyState } from '../../components/Ui/kit';
 import { RequestSubmitted } from './FarmerBits';
-import { isoDay, addDays, farmLocationFromProfile, formatDate, errMsg } from './farmerShared';
+import { isoDay, addDays, farmLocationFromProfile, formatDate, errMsg, farmerInfoBody } from './farmerShared';
 
 const SOIL_TYPES = ['Loam', 'Clay', 'Sandy', 'Volcanic', 'Silt', "Don't know"];
 const IRRIGATION = ['None (rain-fed)', 'Drip irrigation', 'Sprinkler', 'Furrow', 'Manual watering'];
@@ -131,8 +131,7 @@ export default function PropertyEvaluation() {
     }
     getFarmerInformation()
       .then((res) => {
-        // Older API versions sent the record without the envelope.
-        const fp = ((res?.data || res) as Partial<FarmerInformation> | undefined)?.farmer_profile;
+        const fp = farmerInfoBody(res)?.farmer_profile;
         const loc = farmLocationFromProfile(fp);
         setForm((f) => ({
           ...f,

@@ -1,5 +1,4 @@
-import apiClient, { extractData, type ApiError } from './apiClient';
-import type { PaginationMeta } from './productsService';
+import apiClient, { extractData, extractPage, fetchAllPages, type ApiError, type Page } from './apiClient';
 
 /**
  * Reports Service
@@ -22,7 +21,7 @@ export type ReportType = 'inspection' | 'audit' | 'assessment' | 'survey' | 'oth
 export type ReportStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled';
 export type ReportPriority = 'low' | 'medium' | 'high' | 'urgent';
 
-/** Stored as JSON: this app sends a plain string; the schema documents { lat, lng, address }. */
+/** Stored as JSON: a plain string (older rows / this app) or { lat, lng, address }. */
 export type ReportLocation = string | { lat?: number; lng?: number; address?: string };
 
 /** Types mirror dash-api src/routes/reports.ts (reportSelect) and the Report model. */
@@ -71,7 +70,7 @@ export interface ReportCreate {
   description: string;
   report_type: ReportType;
   scheduled_date: string;
-  location: string;
+  location: ReportLocation;
   priority?: ReportPriority;
   farmer_id?: string | null;
   findings?: string | null;
@@ -115,29 +114,35 @@ const failMessage = (error: unknown, fallback: string): string => {
   return err.response?.data?.message || err.message || fallback;
 };
 
+/** True when a report location says something: a non-blank string, an address, or coordinates. */
+export const hasReportLocation = (location: ReportLocation | null | undefined): boolean => {
+  if (!location) return false;
+  if (typeof location === 'string') return location.trim().length > 0;
+  return Boolean(location.address?.trim()) || (typeof location.lat === 'number' && typeof location.lng === 'number');
+};
+
 const REPORT_TYPES: string[] = ['inspection', 'audit', 'assessment', 'survey', 'other'];
 const STATUSES: string[] = ['pending', 'in_progress', 'completed', 'cancelled'];
 const PRIORITIES: string[] = ['low', 'medium', 'high', 'urgent'];
 
+const reportParams = (options: ReportQuery): QueryParams => {
+  const params: QueryParams = {};
+  (['report_type', 'status', 'agent_id', 'date_from', 'date_to', 'page', 'limit'] as const).forEach((k) => {
+    const value = options[k];
+    if (value) params[k] = value;
+  });
+  return params;
+};
+
 // List reports. Agents only see their own reports; admins may filter by agent_id.
+// With `page`, that one page; otherwise every page (`limit` per request, default 100).
 export async function listReports(options: ReportQuery = {}): Promise<Report[]> {
   try {
-    const params: QueryParams = {};
-    if (options.report_type) params.report_type = options.report_type;
-    if (options.status) params.status = options.status;
-    if (options.agent_id) params.agent_id = options.agent_id;
-    if (options.date_from) params.date_from = options.date_from;
-    if (options.date_to) params.date_to = options.date_to;
-
-    const response = await apiClient.get('/reports', { params });
-    const extractedData = extractData<Report[] | { data?: unknown } | null>(response);
-
-    if (extractedData && !Array.isArray(extractedData) && Array.isArray(extractedData.data)) {
-      return extractedData.data as Report[];
-    } else if (Array.isArray(extractedData)) {
-      return extractedData;
-    }
-    return [];
+    if (options.page) return (await listReportsPage(options)).data;
+    const params = reportParams(options);
+    return await fetchAllPages<Report>((page) =>
+      apiClient.get('/reports', { params: { ...params, page, limit: options.limit || 100 } })
+    );
   } catch (error) {
     console.error('Error in listReports:', error);
     throw new Error(failMessage(error, 'Failed to load reports'));
@@ -145,20 +150,9 @@ export async function listReports(options: ReportQuery = {}): Promise<Report[]> 
 }
 
 // Paginated variant: returns { data, pagination } (pagination = meta.pagination)
-export async function listReportsPage(
-  options: ReportQuery = {}
-): Promise<{ data: Report[]; pagination: Partial<PaginationMeta> }> {
-  const params: QueryParams = {};
-  (['report_type', 'status', 'agent_id', 'date_from', 'date_to', 'page', 'limit'] as const).forEach((k) => {
-    const value = options[k];
-    if (value) params[k] = value;
-  });
+export async function listReportsPage(options: ReportQuery = {}): Promise<Page<Report>> {
   try {
-    const response = await apiClient.get('/reports', { params });
-    return {
-      data: Array.isArray(response.data?.data) ? response.data.data : [],
-      pagination: response.data?.meta?.pagination || { page: 1, totalPages: 1, total: 0 },
-    };
+    return extractPage<Report>(await apiClient.get('/reports', { params: reportParams(options) }));
   } catch (error) {
     throw new Error(failMessage(error, 'Failed to load reports'));
   }
@@ -210,7 +204,7 @@ export async function createReport(reportData: ReportCreate): Promise<Report> {
   if (!reportData.scheduled_date) {
     throw new Error('Scheduled date is required');
   }
-  if (!reportData.location || !reportData.location.trim()) {
+  if (!hasReportLocation(reportData.location)) {
     throw new Error('Location is required');
   }
 

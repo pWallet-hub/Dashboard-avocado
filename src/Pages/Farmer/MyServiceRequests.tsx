@@ -12,8 +12,8 @@ import {
   type PropertyEvaluationDetails,
   type ServiceRequest,
 } from '../../services/serviceRequestsService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import { Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem } from '../../components/Ui/kit';
 import { serviceTypeLabel, requestStatusMeta, REQUEST_STATUSES, formatDate, formatLocation, currentUserId, rwf, errMsg } from './farmerShared';
 
@@ -31,13 +31,26 @@ const PAGE_SIZE = 10;
 /** pest_management_details holds pest details, or property-evaluation details for service_type 'other'. */
 type PestOrEvaluationDetails = Partial<PestManagementDetails> & Partial<PropertyEvaluationDetails>;
 
+/** The planned dates for a request, read from the details block its service type uses (see dash-api routes/serviceRequests.ts). */
 const scheduleOf = (r: ServiceRequest) => {
-  const h: Partial<HarvestDetails> = r.harvest_details || {};
-  const d: PestOrEvaluationDetails = r.pest_management_details || {};
   if (r.scheduled_date) return formatDate(r.scheduled_date);
-  if (h.harvest_date_from) return `${formatDate(h.harvest_date_from)} – ${formatDate(h.harvest_date_to)}`;
-  if (d.visit_start_date) return `${formatDate(d.visit_start_date)} – ${formatDate(d.visit_end_date)}`;
-  return '—';
+  switch (r.service_type) {
+    case 'harvest': {
+      const h: Partial<HarvestDetails> = r.harvest_details || {};
+      return h.harvest_date_from ? `${formatDate(h.harvest_date_from)} – ${formatDate(h.harvest_date_to)}` : '—';
+    }
+    case 'other': {
+      // Property evaluations keep their visit window in pest_management_details.
+      const d: Partial<PropertyEvaluationDetails> = (r.pest_management_details as PropertyEvaluationDetails | null) || {};
+      return d.visit_start_date ? `${formatDate(d.visit_start_date)} – ${formatDate(d.visit_end_date)}` : '—';
+    }
+    case 'harvesting_plan':
+      return r.harvesting_plan_details?.plannedHarvestDate ? formatDate(r.harvesting_plan_details.plannedHarvestDate) : '—';
+    case 'ipm_routine':
+      return r.ipm_routine_details?.scheduledDate ? formatDate(r.ipm_routine_details.scheduledDate) : '—';
+    default:
+      return '—';
+  }
 };
 
 const Detail = ({ label, children }: { label: ReactNode; children?: ReactNode }) => (

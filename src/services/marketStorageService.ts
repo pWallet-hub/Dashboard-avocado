@@ -1,5 +1,6 @@
-import apiClient, { extractData, type ApiEnvelope } from './apiClient';
-import type { Pagination, UserRole } from './usersService';
+import apiClient, { extractData, type ApiEnvelope, type Page } from './apiClient';
+import type { UserRole } from './usersService';
+import type { PaymentStatus } from './orderService';
 
 /**
  * Suppliers, shop inventory, customers and payment transactions
@@ -48,20 +49,21 @@ export interface InventoryProduct {
   updated_at: Timestamp;
 }
 
+/** Body of POST/PUT /inventory. null clears an optional field. */
 export interface InventoryItemInput {
   name?: string;
   category?: string;
-  description?: string;
+  description?: string | null;
   price?: number;
   quantity?: number;
   unit?: string;
   /** Shop managers: defaults to their own shop. */
   supplier_id?: string;
-  variety?: string;
-  min_stock?: number;
-  cost?: number;
+  variety?: string | null;
+  min_stock?: number | null;
+  cost?: number | null;
   source_type?: string;
-  brand?: string;
+  brand?: string | null;
   images?: string[];
   specifications?: Record<string, unknown>;
   harvest_date?: string;
@@ -190,6 +192,8 @@ export interface CustomerOrder {
   customer_id: string;
   total_amount: number;
   status: string;
+  payment_status: PaymentStatus;
+  order_date: Timestamp;
   created_at: Timestamp;
   items: { product_id: string; product_name: string; quantity: number; [field: string]: unknown }[];
   [field: string]: unknown;
@@ -229,9 +233,8 @@ export interface Transaction {
   payee?: TransactionParty;
 }
 
+/** Body of POST /transactions. The payer is always the signed-in user. */
 export interface TransactionInput {
-  /** Required by this client; the API itself uses the signed-in user as payer. */
-  payer_id: string;
   payee_id: string;
   amount: number;
   type: TransactionType;
@@ -265,11 +268,8 @@ export interface ProductFilters {
 /** Query params passed straight through to the API. */
 export type QueryParams = Record<string, string | number | boolean | undefined>;
 
-export interface PageResult<T> {
-  data: T[];
-  /** meta.pagination from the API ({} if absent). */
-  pagination: Partial<Pagination>;
-}
+/** `{ data, pagination }` (pagination = meta.pagination, {} if absent). */
+export type PageResult<T> = Page<T>;
 
 // Save or update suppliers in backend API
 export async function saveSuppliers(suppliers: (SupplierInput & { id: string })[]): Promise<Supplier[]> {
@@ -308,7 +308,7 @@ export async function createTransaction(transactionData: TransactionInput): Prom
   if (!transactionData || typeof transactionData !== 'object') {
     throw new Error('Valid transaction data is required');
   }
-  const required = ['payer_id', 'payee_id', 'amount', 'type', 'payment_method'] as const;
+  const required = ['payee_id', 'amount', 'type', 'payment_method'] as const;
   const missing = required.filter((field) => transactionData[field] === undefined || transactionData[field] === null || transactionData[field] === '');
   if (missing.length > 0) {
     throw new Error(`Missing required transaction fields: ${missing.join(', ')}`);
@@ -796,26 +796,17 @@ export function calculateExpiryDate(harvestDate: string | number | Date | null |
 // Paginated transaction list (admin sees all). Returns { data, pagination }.
 export async function listTransactionsPage(params: QueryParams = {}): Promise<PageResult<Transaction>> {
   const response = await apiClient.get<ApiEnvelope<Transaction[]>>('/transactions', { params });
-  return {
-    data: Array.isArray(response.data?.data) ? response.data.data : [],
-    pagination: (response.data?.meta?.pagination as Pagination | undefined) || {},
-  };
+  return { data: Array.isArray(response.data?.data) ? response.data.data : [], pagination: response.data?.meta?.pagination || {} };
 }
 
 // Paginated customer list (shop managers only see their own shop's). Returns { data, pagination }.
 export async function listCustomersPage(params: QueryParams = {}): Promise<PageResult<Customer>> {
   const response = await apiClient.get<ApiEnvelope<Customer[]>>('/customers', { params });
-  return {
-    data: Array.isArray(response.data?.data) ? response.data.data : [],
-    pagination: (response.data?.meta?.pagination as Pagination | undefined) || {},
-  };
+  return { data: Array.isArray(response.data?.data) ? response.data.data : [], pagination: response.data?.meta?.pagination || {} };
 }
 
 // Paginated supplier directory. Returns { data, pagination }.
 export async function listSuppliersPage(params: QueryParams = {}): Promise<PageResult<Supplier>> {
   const response = await apiClient.get<ApiEnvelope<Supplier[]>>('/suppliers', { params });
-  return {
-    data: Array.isArray(response.data?.data) ? response.data.data : [],
-    pagination: (response.data?.meta?.pagination as Pagination | undefined) || {},
-  };
+  return { data: Array.isArray(response.data?.data) ? response.data.data : [], pagination: response.data?.meta?.pagination || {} };
 }

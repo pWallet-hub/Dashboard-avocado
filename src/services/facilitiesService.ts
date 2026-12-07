@@ -1,5 +1,5 @@
 import apiClient, { extractData, type ApiError } from './apiClient';
-import type { Page } from './farmsService';
+import type { Page } from './apiClient';
 
 /**
  * Facility directory, nearby services and OpenStreetMap import (dash-api /api/facilities).

@@ -107,6 +107,8 @@ const Monitoring = () => {
 
   const status = health?.status;
   const statusTone = status === 'healthy' ? 'brand' : status ? 'rose' : 'slate';
+  // /health says 'healthy'; the /database stats fallback says 'connected'. Both mean the DB answered.
+  const dbStatus = health?.database?.status || db?.status;
   const byLevel = Object.entries(usage?.byLevel || {}).sort((a, b) => b[1] - a[1]);
   const usageTotal = Number(usage?.totalRequests || 0);
 
@@ -129,7 +131,7 @@ const Monitoring = () => {
             <StatCard label="API status" value={<Badge tone={statusTone} className="text-sm">{status || 'unknown'}</Badge>} icon={HeartPulse} tone={status === 'healthy' ? 'brand' : 'rose'} />
             <StatCard
               label="Database"
-              value={<Badge tone={health?.database?.status === 'healthy' ? 'brand' : 'rose'} className="text-sm">{health?.database?.status || db?.status || 'unknown'}</Badge>}
+              value={<Badge tone={dbStatus === 'healthy' || dbStatus === 'connected' ? 'brand' : dbStatus ? 'rose' : 'slate'} className="text-sm">{dbStatus || 'unknown'}</Badge>}
               hint={db?.query_time_ms !== undefined ? `Count queries took ${db.query_time_ms} ms` : undefined}
               icon={Database}
               tone="blue"

@@ -2,23 +2,14 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { User, Mail, Phone, ShieldCheck, KeyRound, MapPin } from 'lucide-react';
 import { updateProfile, changePassword, getProfile } from '../../services/authService';
 import type { User as AccountUser } from '../../services/usersService';
-import { useToast } from '../Ui/Toast';
+import { useToast } from '../Ui/useToast';
 import { Page, PageHeader, Card, Badge, Button, Field, inputClass, Spinner, ErrorState } from '../Ui/kit';
 import ProfilePictureUploader from './ProfilePictureUploader';
+import { isValidPhone, PHONE_HINT } from './phone';
+import { cachePicture } from './profilePicture';
 
 const ROLE_LABELS: Partial<Record<string, string>> = { admin: 'Administrator', agent: 'Field Agent (VBA)', farmer: 'Farmer', shop_manager: 'Shop Manager' };
 const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&]).{8,}$/;
-
-const syncTopBarPicture = (email: string | undefined, url: string | null) => {
-  const key = localStorage.getItem('username') || email;
-  if (!key) return;
-  try {
-    if (url) localStorage.setItem(`profilePic_${key}`, url);
-    else localStorage.removeItem(`profilePic_${key}`);
-  } catch {
-    /* ignore storage errors */
-  }
-};
 
 /**
  * Account profile for admin / agent (and any non-farmer role): name, phone,
@@ -46,10 +37,6 @@ interface ProfileForm {
 export interface UserProfileProps {
   user?: AccountUser | null;
   onUpdate?: (user: AccountUser) => void;
-  /** Accepted for callers that pass it; not used. */
-  isOpen?: boolean;
-  /** Accepted for callers that pass it; not used. */
-  onClose?: () => void;
 }
 
 const UserProfile = ({ user: initialUser, onUpdate }: UserProfileProps) => {
@@ -107,7 +94,7 @@ const UserProfile = ({ user: initialUser, onUpdate }: UserProfileProps) => {
     e.preventDefault();
     const errs: Partial<Record<keyof ProfileForm, string>> = {};
     if (form.full_name.trim().length < 2) errs.full_name = 'Enter your full name';
-    if (form.phone && !/^\+?[0-9 ]{9,15}$/.test(form.phone.trim())) errs.phone = 'Enter a valid phone number, e.g. +250788123456';
+    if (form.phone.trim() && !isValidPhone(form.phone)) errs.phone = PHONE_HINT;
     setErrors(errs);
     if (Object.keys(errs).length) return;
     setSaving(true);
@@ -131,7 +118,7 @@ const UserProfile = ({ user: initialUser, onUpdate }: UserProfileProps) => {
     const updated = await updateProfile({ profile: { picture: url || null } });
     fill(updated);
     onUpdate?.(updated);
-    syncTopBarPicture(updated?.email, url);
+    cachePicture(url, updated?.email);
     toast.success(url ? 'Profile picture updated' : 'Profile picture removed');
   };
 

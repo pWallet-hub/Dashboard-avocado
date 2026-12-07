@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Package, Search, PackagePlus, SlidersHorizontal, History, RefreshCw, AlertTriangle, ShoppingBag } from 'lucide-react';
 import { getInventoryItemHistory, restockInventoryItem, type StockHistoryEntry } from '../../services/marketStorageService';
 import { updateProductStock, type Product, type StockChangeReason } from '../../services/productsService';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td,
   Dialog, Pagination, Tabs, Badge,

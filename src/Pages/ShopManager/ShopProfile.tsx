@@ -4,9 +4,8 @@ import { getProfile, updateProfile } from '../../services/authService';
 import { getShopWallet, updateShop, type ShopWalletTransaction } from '../../services/shopService';
 import type { User } from '../../services/usersService';
 import type { PaginationMeta } from '../../services/productsService';
-import type { ApiError } from '../../services/apiClient';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog,
   Pagination, Badge, StatGrid, StatCard,
@@ -100,9 +99,8 @@ const ShopProfile = () => {
       }
       setEditing(null);
     } catch (err) {
-      const first = (err as ApiError | null)?.response?.data?.errors?.[0];
-      const fieldErr = typeof first === 'object' ? first?.message : undefined;
-      toast.error(fieldErr || errMsg(err, 'Could not save changes'));
+      // apiClient already folds field errors into the message.
+      toast.error(errMsg(err, 'Could not save changes'));
     } finally {
       setSaving(false);
     }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GraduationCap, Video, FileText, ListChecks, HelpCircle, BookOpen, Search, ExternalLink } from 'lucide-react';
 import { listTraining, getTraining, type TrainingContent, type TrainingSummary } from '../../services/trainingService';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import { Page, PageHeader, Card, Badge, inputClass, EmptyState, ErrorState, Spinner, Dialog, Tabs, type IconType, type TabItem } from '../../components/Ui/kit';
 import { formatDate, errMsg } from './farmerShared';
 

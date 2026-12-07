@@ -1,5 +1,5 @@
 import type { AxiosResponse } from 'axios';
-import apiClient from './apiClient';
+import apiClient, { extractPage, type Page, type Pagination } from './apiClient';
 
 /**
  * Products (dash-api /api/products). Types mirror dash-api src/routes/products.ts
@@ -9,8 +9,12 @@ import apiClient from './apiClient';
 /** ISO 8601 timestamp as sent by the API. */
 type Timestamp = string;
 
-/** The API sends "pest-management" (the database enum is pest_management). */
+/**
+ * /products sends "pest-management"; /inventory sends the database value
+ * pest_management. POST/PUT /products accept both.
+ */
 export type ProductCategory =
+  | 'pest_management'
   | 'seeds'
   | 'fertilizers'
   | 'tools'
@@ -68,21 +72,17 @@ export interface StockHistoryEntry {
   creator: { full_name: string; email: string } | null;
 }
 
-/** meta.pagination of a paginated API response. */
-export interface PaginationMeta {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  hasNext: boolean;
-  hasPrev: boolean;
-}
+/** Shared pagination types (apiClient); kept under these names for existing imports. */
+export type PaginationMeta = Pagination;
+export type PaginatedResult<T> = Page<T>;
 
-export interface PaginatedResult<T> {
-  data: T[];
-  /** Empty when the response carried no pagination. */
-  pagination: Partial<PaginationMeta>;
-}
+export const PRODUCT_CATEGORIES: readonly ProductCategory[] = [
+  'seeds', 'fertilizers', 'tools', 'irrigation', 'harvesting', 'containers', 'pest-management', 'pest_management', 'protection', 'produce',
+];
+
+export const PRODUCT_UNITS: readonly ProductUnit[] = [
+  'kg', 'g', 'lb', 'oz', 'ton', 'liter', 'ml', 'gallon', 'piece', 'dozen', 'box', 'bag', 'bottle', 'can', 'packet',
+];
 
 export interface ProductQuery {
   page?: number;
@@ -90,13 +90,14 @@ export interface ProductQuery {
   category?: string;
   status?: string;
   supplier_id?: string;
+  /** Sent as price_min (the name the API reads). */
   min_price?: number | string;
+  /** Sent as price_max (the name the API reads). */
   max_price?: number | string;
   price_min?: number | string;
   price_max?: number | string;
   in_stock?: boolean | string;
   search?: string;
-  sort?: string;
 }
 
 export interface ProductCreate {
@@ -130,19 +131,7 @@ const extractData = <T>(response: AxiosResponse): T => {
   return response.data as T;
 };
 
-// Helper function to extract paginated data
-const extractPaginatedData = <T>(response: AxiosResponse): PaginatedResult<T> => {
-  if (response.data?.success) {
-    return {
-      data: response.data.data || [],
-      pagination: response.data.meta?.pagination || response.data.pagination || {}
-    };
-  }
-  return {
-    data: Array.isArray(response.data) ? response.data : [],
-    pagination: {}
-  };
-};
+const extractPaginatedData = <T>(response: AxiosResponse): PaginatedResult<T> => extractPage<T>(response);
 
 // =============================================================================
 // PRODUCT API FUNCTIONS
@@ -164,13 +153,13 @@ export async function getAllProducts(options: ProductQuery = {}): Promise<Pagina
     if (options.category) params.category = options.category;
     if (options.status) params.status = options.status;
     if (options.supplier_id) params.supplier_id = options.supplier_id;
-    if (options.min_price) params.min_price = options.min_price;
-    if (options.max_price) params.max_price = options.max_price;
-    if (options.price_min) params.price_min = options.price_min;
-    if (options.price_max) params.price_max = options.price_max;
+    // GET /products reads price_min / price_max (and always sorts newest first).
+    const priceMin = options.price_min ?? options.min_price;
+    const priceMax = options.price_max ?? options.max_price;
+    if (priceMin !== undefined && priceMin !== '') params.price_min = priceMin;
+    if (priceMax !== undefined && priceMax !== '') params.price_max = priceMax;
     if (options.in_stock !== undefined) params.in_stock = options.in_stock;
     if (options.search) params.search = options.search;
-    if (options.sort) params.sort = options.sort;
 
 
     const response = await apiClient.get('/products', { params });
@@ -203,7 +192,6 @@ export async function getProductsByCategory(category: string, options: ProductQu
       ...options,
       category: category,
       status: options.status || 'available', // Default to available products
-      sort: options.sort || '-created_at' // Default sort by newest first
     };
 
     return await getAllProducts(requestOptions);
@@ -297,8 +285,8 @@ export async function createProduct(productData: ProductCreate): Promise<Product
       throw new Error("Product category is required");
     }
 
-    if (!['irrigation', 'harvesting', 'containers', 'pest-management'].includes(productData.category)) {
-      throw new Error('Invalid category. Must be one of: irrigation, harvesting, containers, pest-management');
+    if (!PRODUCT_CATEGORIES.includes(productData.category)) {
+      throw new Error(`Invalid category. Must be one of: ${PRODUCT_CATEGORIES.filter((c) => c !== 'pest_management').join(', ')}`);
     }
 
     if (productData.price === undefined || productData.price === null) {
@@ -321,8 +309,8 @@ export async function createProduct(productData: ProductCreate): Promise<Product
       throw new Error("Product unit is required");
     }
 
-    if (!['kg', 'g', 'lb', 'oz', 'ton', 'liter', 'ml', 'gallon', 'piece', 'dozen', 'box', 'bag', 'bottle', 'can', 'packet', 'pack'].includes(productData.unit)) {
-      throw new Error('Invalid unit');
+    if (!PRODUCT_UNITS.includes(productData.unit)) {
+      throw new Error(`Invalid unit. Must be one of: ${PRODUCT_UNITS.join(', ')}`);
     }
 
     if (!productData.supplier_id) {
@@ -420,7 +408,7 @@ export async function updateProductStock(
  */
 export async function getProductStockHistory(
   productId: string,
-  options: { page?: number; limit?: number; sort?: string } = {}
+  options: { page?: number; limit?: number } = {}
 ): Promise<PaginatedResult<StockHistoryEntry>> {
   if (!productId) {
     throw new Error('Product ID is required');
@@ -431,7 +419,6 @@ export async function getProductStockHistory(
     const params: QueryParams = {};
     if (options.page) params.page = options.page;
     if (options.limit) params.limit = options.limit;
-    if (options.sort) params.sort = options.sort;
 
     const response = await apiClient.get(`/products/${productId}/stock-history`, { params });
 
@@ -448,14 +435,7 @@ export async function getProductStockHistory(
 export async function searchProducts(query: string, options: ProductQuery = {}): Promise<PaginatedResult<Product>> {
   try {
 
-    const params = {
-      ...options,
-      search: query
-    };
-
-    const response = await apiClient.get('/products', { params });
-
-    return extractPaginatedData<Product>(response);
+    return await getAllProducts({ ...options, search: query });
   } catch (error) {
     console.error('❌ Error searching products:', error);
     throw error;

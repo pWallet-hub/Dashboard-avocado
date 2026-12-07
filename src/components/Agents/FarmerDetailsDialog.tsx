@@ -2,7 +2,7 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import { Save } from 'lucide-react';
 import { Dialog, Button, Field, inputClass, Spinner, ErrorState } from '../Ui/kit';
 import LocationPicker from '../Location/LocationPicker';
-import { useToast } from '../Ui/Toast';
+import { useToast } from '../Ui/useToast';
 import {
   getActivationFarmer, updateActivationFarmer, type ActivationFarmerDetail, type ActivationFarmerUpdate,
 } from '../../services/activationService';

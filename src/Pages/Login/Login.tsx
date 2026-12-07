@@ -3,6 +3,7 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { LogIn, Loader2 } from "lucide-react";
 import AuthShell, { authInput, authButton, AuthMessage } from '../../components/Layout/AuthShell';
 import { login } from '../../services/authService'; // Import the authService
+import { getAllShops } from '../../services/shopService';
 
 function Login() {
   const [username, setUsername] = useState('');
@@ -71,16 +72,18 @@ function Login() {
       localStorage.setItem('id', response.user.id);
       localStorage.setItem('username', response.user.email); // Store email as username
       
-      // If it's a shop manager, also store shop information
+      // The sidebar shows shopInfo.shopName for shop managers: store their real shop (the first
+      // one /shops returns for them, as ShopManager/shopCommon useMyShop does). Clear any old value.
+      localStorage.removeItem('shopInfo');
       if (response.user.role === 'shop_manager') {
-        // In a real implementation, this would come from the user profile
-        const shopInfo = {
-          shopId: 'shop-001', // This would come from the API
-          shopName: 'Kigali Agricultural Shop' // This would come from the API
-        };
-        localStorage.setItem('shopInfo', JSON.stringify(shopInfo));
+        try {
+          const shop = (await getAllShops())?.data?.[0];
+          if (shop) localStorage.setItem('shopInfo', JSON.stringify({ shopId: shop.id, shopName: shop.shopName }));
+        } catch {
+          // Not fatal: the sidebar falls back to "Shop Manager".
+        }
       }
-      
+
       setMessage('Login successful! Redirecting...');
       
       // Redirect to role dashboard with standardized format

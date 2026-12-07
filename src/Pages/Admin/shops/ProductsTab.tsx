@@ -5,8 +5,8 @@ import {
   type PaginationMeta, type Product, type ProductCategory, type ProductCreate, type ProductStatus, type ProductUnit,
 } from '../../../services/productsService';
 import { getSuppliers, type Supplier } from '../../../services/marketStorageService';
-import { useToast } from '../../../components/Ui/Toast';
-import { useConfirm } from '../../../components/Ui/ConfirmDialog';
+import { useToast } from '../../../components/Ui/useToast';
+import { useConfirm } from '../../../components/Ui/useConfirm';
 import {
   Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Pagination, Dialog,
 } from '../../../components/Ui/kit';

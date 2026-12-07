@@ -1,16 +1,8 @@
 import type { Tone } from '../../../components/Ui/kit';
 import type { ProductCategory, ProductStatus, ProductUnit } from '../../../services/productsService';
 
-/** The parts of a thrown error (usually an axios ApiError) this page reads a message from. */
-interface ErrorLike {
-  message?: string;
-  response?: { data?: { message?: string; errors?: { msg?: string }[] } };
-}
-
-export const errMsg = (e: unknown, fallback: string): string => {
-  const err = e as ErrorLike | null | undefined;
-  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
-};
+/** apiClient puts the user-facing text (field errors included) in error.message. */
+export { errorMessage as errMsg } from '../../../utils/errorMessage';
 
 export const rwf = (n: unknown): string => `${Math.round(Number(n) || 0).toLocaleString()} RWF`;
 

@@ -253,7 +253,7 @@ export async function getCurrentWeather(location: string): Promise<CurrentWeathe
   }
 }
 
-// 7-day (or custom range, max 14) weather forecast for a location
+// Daily weather forecast for a location: `days` 1–16 (the API clamps it), default 7
 export async function getForecast(location: string, days = 7): Promise<WeatherForecastResult> {
   try {
     if (!location || typeof location !== 'string') {

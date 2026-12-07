@@ -7,8 +7,8 @@ import {
 } from '../../services/procurementService';
 import { getSuppliers, type Supplier } from '../../services/marketStorageService';
 import { getAllProducts, type Product } from '../../services/productsService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Badge, type Tone,
 } from '../../components/Ui/kit';

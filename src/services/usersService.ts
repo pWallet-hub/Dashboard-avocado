@@ -1,4 +1,4 @@
-import apiClient, { extractData, type ApiEnvelope, type ApiError } from './apiClient';
+import apiClient, { extractData, extractPage, type ApiEnvelope, type ApiError, type Page } from './apiClient';
 import type { FarmerProfile, FarmerProfileFields } from './farmer-information';
 import type { AgentProfile } from './agent-information';
 
@@ -40,15 +40,8 @@ export type AgentUser = User & ProfileExtras<AgentProfile>;
 /** A newly created account and its one-time password. */
 export type CreatedUser = User & { default_password: string };
 
-/** meta.pagination of a paginated API response. */
-export interface Pagination {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  hasNext: boolean;
-  hasPrev: boolean;
-}
+/** Shared with every service; re-exported here for existing imports. */
+export type { Pagination } from './apiClient';
 
 export interface ListUsersOptions {
   page?: number;
@@ -62,15 +55,15 @@ export interface UserCreate {
   email: string;
   full_name: string;
   phone?: string;
-  /** POST /users only; defaults to shop_manager. */
+  /** Defaults to shop_manager. 'agent' goes to POST /users/agents. */
   role?: UserRole;
-  /** Any of these sends the request to POST /users/agents. */
+  /** Agents only (stored on the AgentProfile); POST /users ignores them. */
   province?: string;
   district?: string;
   sector?: string;
 }
 
-export type FarmerCreate = Partial<Omit<FarmerProfileFields, 'image' | 'id_number'>> & {
+export type FarmerCreate = Partial<Omit<FarmerProfileFields, 'image'>> & {
   email: string;
   full_name: string;
   gender: NonNullable<FarmerProfile['gender']>;
@@ -132,12 +125,11 @@ export async function createUser(userData: UserCreate): Promise<CreatedUser> {
     throw new Error("Email and full name are required");
   }
 
-  // Check if this is agent data (has location fields)
-  const isAgentData = userData.province || userData.district || userData.sector;
-
-  if (isAgentData) {
-    // Use the agent-specific endpoint
-    const response = await apiClient.post('/users/agents', userData);
+  // Agents go through their own endpoint, which also creates the AgentProfile
+  // (province/district/sector). Any other role uses POST /users.
+  if (userData.role === 'agent') {
+    const { role: _role, ...agentData } = userData;
+    const response = await apiClient.post('/users/agents', agentData);
     return extractData<CreatedUser>(response);
   }
 
@@ -313,20 +305,16 @@ export async function updateUserRole(userId: string, role: UserRole): Promise<Us
 // Paginated, server-filtered list of one kind of user for the admin pages.
 // kind: 'farmers' | 'agents' | 'shop-managers' | 'all'
 // Returns { data, pagination } where pagination = meta.pagination from the API ({} if absent).
-export async function listUsersPage(
-  kind: UserKind,
-  options: ListUsersOptions = {}
-): Promise<{ data: User[]; pagination: Partial<Pagination> }> {
+export function listUsersPage(kind: 'farmers', options?: ListUsersOptions): Promise<Page<FarmerUser>>;
+export function listUsersPage(kind: 'agents', options?: ListUsersOptions): Promise<Page<AgentUser>>;
+export function listUsersPage(kind: UserKind, options?: ListUsersOptions): Promise<Page<User>>;
+export async function listUsersPage(kind: UserKind, options: ListUsersOptions = {}): Promise<Page<User>> {
   const params: Record<string, unknown> = {};
   (['page', 'limit', 'status', 'search', 'role'] as const).forEach((k) => {
     if (options[k]) params[k] = options[k];
   });
   const path = kind && kind !== 'all' ? `/users/${kind}` : '/users';
-  const response = await apiClient.get<ApiEnvelope<User[]>>(path, { params });
-  return {
-    data: Array.isArray(response.data?.data) ? response.data.data : [],
-    pagination: (response.data?.meta?.pagination as Pagination | undefined) || {},
-  };
+  return extractPage<User>(await apiClient.get<ApiEnvelope<User[]>>(path, { params }));
 }
 
 // Admin: set a new one-time password for another user. Returns { default_password }.
