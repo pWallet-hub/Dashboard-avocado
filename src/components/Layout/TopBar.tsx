@@ -3,8 +3,13 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { User, Settings, LogOut, ChevronDown, Camera, Menu, ChevronRight, Bell } from 'lucide-react';
 import { getUnreadCount } from '../../services/notificationsService';
 import SettingsModal from '../Settings/SettingsModal';
+import { uploadSingle } from '../../services/uploadService';
+import { cachedPicture, saveProfilePicture, PICTURE_EVENT } from '../Profile/profilePicture';
+import { errorMessage } from '../../utils/errorMessage';
 import { findActiveLink, normalizeRole, ROLE_LABELS, homeRouteFor, type NavRole } from './navConfig';
 import './TopBar.css';
+
+const ACCEPTED_IMAGES = ['image/jpeg', 'image/png', 'image/webp'];
 
 const PROFILE_ROUTES: Partial<Record<string, string>> = {
   admin: '/dashboard/admin/profile',
@@ -34,7 +39,7 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }: TopBarProps) => {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [profilePicture, setProfilePicture] = useState<string | null>(
-    () => user?.profile?.picture || localStorage.getItem(`profilePic_${user?.email}`) || null
+    () => user?.profile?.picture || cachedPicture(user?.email)
   );
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -45,6 +50,13 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }: TopBarProps) => {
   const active = findActiveLink(role, location.pathname);
   const pageTitle = active?.link.text || 'Dashboard';
   const displayName = user?.full_name || user?.name || 'N/A';
+
+  // Follow picture changes made on the profile pages (or here).
+  useEffect(() => {
+    const onChange = (e: Event) => setProfilePicture((e as CustomEvent<string | null>).detail || null);
+    window.addEventListener(PICTURE_EVENT, onChange);
+    return () => window.removeEventListener(PICTURE_EVENT, onChange);
+  }, []);
 
   // Close the menu on outside click / Escape.
   useEffect(() => {
@@ -61,30 +73,29 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }: TopBarProps) => {
     };
   }, [showProfileMenu]);
 
+  // Same flow as ProfilePictureUploader: upload to /api/upload, then store the URL on the profile.
   const handleProfilePictureUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setUploadError('Please select an image file');
+    if (!ACCEPTED_IMAGES.includes(file.type)) {
+      setUploadError('Please choose a JPEG, PNG or WEBP image');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setUploadError('File size must be less than 5MB');
+      setUploadError('Image must be smaller than 5 MB');
       return;
     }
     setIsUploading(true);
     setUploadError(null);
     try {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        // readAsDataURL always yields a string.
-        const imageDataUrl = e.target?.result as string;
-        setProfilePicture(imageDataUrl);
-        localStorage.setItem(`profilePic_${user?.email}`, imageDataUrl);
-      };
-      reader.readAsDataURL(file);
-    } catch {
-      setUploadError('Failed to upload image');
+      const res = await uploadSingle(file);
+      const url = res?.data?.url;
+      if (!url) throw new Error('Upload did not return a file URL');
+      await saveProfilePicture(url, role);
+      setProfilePicture(url);
+    } catch (err) {
+      setUploadError(errorMessage(err, 'Failed to upload image'));
     } finally {
       setIsUploading(false);
     }
@@ -159,7 +170,7 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }: TopBarProps) => {
               <Camera className="h-4 w-4 text-slate-400" />
               {isUploading ? 'Uploading…' : 'Upload photo'}
             </button>
-            <input ref={fileInputRef} type="file" accept="image/*" onChange={handleProfilePictureUpload} className="hidden" />
+            <input ref={fileInputRef} type="file" accept={ACCEPTED_IMAGES.join(',')} onChange={handleProfilePictureUpload} className="hidden" />
             {uploadError && <p className="px-3 py-1 text-xs text-rose-600">{uploadError}</p>}
             <button role="menuitem" onClick={handleNavigateProfile} className={menuItem}>
               <User className="h-4 w-4 text-slate-400" />

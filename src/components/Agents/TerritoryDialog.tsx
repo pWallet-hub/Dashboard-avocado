@@ -3,7 +3,7 @@ import { MapPinned, Plus, Trash2, Users } from 'lucide-react';
 import { Dialog, Button, Badge, Spinner } from '../Ui/kit';
 import LocationPicker from '../Location/LocationPicker';
 import { getAgentTerritory, setAgentTerritory, type AgentTerritory, type TerritoryArea } from '../../services/agent-information';
-import { useToast } from '../Ui/Toast';
+import { useToast } from '../Ui/useToast';
 import { describeArea } from '../../utils/rwandaLocations';
 
 interface DraftArea {

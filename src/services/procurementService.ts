@@ -1,4 +1,4 @@
-import apiClient, { extractData, type ApiError } from './apiClient';
+import apiClient, { extractData, extractListPage, type ApiError, type ListPageInfo } from './apiClient';
 
 /**
  * Procurement: purchase orders and goods receipts (dash-api /api/procurement).
@@ -88,12 +88,7 @@ export interface PurchaseOrder {
   receipts?: GoodsReceipt[];
 }
 
-export interface PurchaseOrderPagination {
-  currentPage: number;
-  totalPages: number;
-  totalItems: number;
-  itemsPerPage: number;
-}
+export type PurchaseOrderPagination = ListPageInfo;
 
 export interface PurchaseOrderQuery {
   page?: number;
@@ -123,14 +118,6 @@ export interface GoodsReceiptCreate {
 
 type QueryParams = Record<string, string | number>;
 
-/** meta.pagination as sent by the API (fields read defensively). */
-interface PageMeta {
-  page?: number;
-  limit?: number;
-  total?: number;
-  totalPages?: number;
-}
-
 const failMessage = (error: unknown, fallback: string): string => {
   const err = error as ApiError;
   return err.response?.data?.message || err.message || fallback;
@@ -147,18 +134,7 @@ export async function listPurchaseOrders(
     if (options.status) params.status = options.status;
     if (options.supplier_id) params.supplier_id = options.supplier_id;
 
-    const response = await apiClient.get('/procurement', { params });
-    const rows: PurchaseOrder[] = Array.isArray(response.data?.data) ? response.data.data : [];
-    const meta: PageMeta = response.data?.meta?.pagination || {};
-    return {
-      data: rows,
-      pagination: {
-        currentPage: meta.page || options.page || 1,
-        totalPages: meta.totalPages || 1,
-        totalItems: meta.total ?? rows.length,
-        itemsPerPage: meta.limit || options.limit || 20,
-      },
-    };
+    return extractListPage<PurchaseOrder>(await apiClient.get('/procurement', { params }), { page: options.page, limit: options.limit || 20 });
   } catch (error) {
     console.error('Error in listPurchaseOrders:', error);
     throw new Error(failMessage(error, 'Failed to load purchase orders'));

@@ -19,9 +19,10 @@ import {
 import type { ApiError } from '../../services/apiClient';
 import { listFarmers } from '../../services/usersService';
 import { claimServiceRequest } from '../../services/serviceRequestsService';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import { SERVICE_TYPES, typeLabel, STATUSES, statusMeta, PRIORITY_TONES, uiType, formatDate } from '../Admin/serviceRequests/helpers';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
+import { MISSING_ID_MSG } from './agentHelpers';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem,
@@ -168,7 +169,8 @@ export default function ServiceHistory() {
     setError(null);
     try {
       if (tab === 'mine') {
-        const res = await listServiceRequestsForAgentPage(me as string, {
+        if (!me) throw new Error(MISSING_ID_MSG);
+        const res = await listServiceRequestsForAgentPage(me, {
           page, limit: 15, status, service_type: type ? BACKEND_TYPE[type] || type : '',
         });
         setRows(res.data);
@@ -192,11 +194,15 @@ export default function ServiceHistory() {
   }, [tab, page, status, type, me]);
 
   const loadCounts = useCallback(async () => {
+    if (!me) {
+      setCounts({});
+      return;
+    }
     try {
       const entries = await Promise.all(
         ['assigned', 'approved', 'in_progress', 'completed'].map(async (s): Promise<[string, number]> => [
           s,
-          (await listServiceRequestsForAgentPage(me as string, { status: s, limit: 1 })).pagination.total || 0,
+          (await listServiceRequestsForAgentPage(me, { status: s, limit: 1 })).pagination.total || 0,
         ])
       );
       setCounts(Object.fromEntries(entries));

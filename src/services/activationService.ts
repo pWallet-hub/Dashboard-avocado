@@ -1,4 +1,4 @@
-import apiClient, { extractData, type ApiEnvelope, type ApiError } from './apiClient';
+import apiClient, { extractData, type ApiEnvelope, type ApiError, type BasicPagination } from './apiClient';
 import type { Gender } from './farmer-information';
 
 /**
@@ -13,10 +13,11 @@ type Timestamp = string;
 /** Query params; empty values are dropped before sending. */
 type Filters = Record<string, string | number | boolean | null | undefined>;
 
+/** '' (as from an "All" select) means no filter: empty values are not sent. */
 export interface ActivationFilters extends Filters {
-  status?: 'pending' | 'activated';
-  invited?: 'true' | 'false';
-  has_phone?: 'true' | 'false';
+  status?: 'pending' | 'activated' | '';
+  invited?: 'true' | 'false' | '';
+  has_phone?: 'true' | 'false' | '';
   batch_id?: string;
   district?: string;
   search?: string;
@@ -65,14 +66,8 @@ export interface ActivationFarmer {
   created_at: Timestamp;
 }
 
-export interface ActivationPagination {
-  page: number;
-  totalPages: number;
-  total: number;
-  limit?: number;
-  hasNext?: boolean;
-  hasPrev?: boolean;
-}
+/** meta.pagination, or { page: 1, totalPages: 1, total: 0 } when the API sent none. */
+export type ActivationPagination = BasicPagination;
 
 export interface InviteRequest {
   farmer_ids?: string[];
@@ -196,8 +191,7 @@ export async function listActivationFarmers(
   try {
     const response = await apiClient.get<Partial<ApiEnvelope<ActivationFarmer[]>>>('/activation/farmers', { params: clean(filters) });
     const body = response.data || {};
-    const pagination = body.meta?.pagination as ActivationPagination | undefined;
-    return { data: Array.isArray(body.data) ? body.data : [], pagination: pagination || { page: 1, totalPages: 1, total: 0 } };
+    return { data: Array.isArray(body.data) ? body.data : [], pagination: body.meta?.pagination || { page: 1, totalPages: 1, total: 0 } };
   } catch (error) {
     throw new Error(errorMessage(error, 'Failed to load farmers'));
   }

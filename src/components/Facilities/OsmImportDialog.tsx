@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Search, Download } from 'lucide-react';
 import { Dialog, Button, Field, inputClass, Table, Td, Badge, EmptyState, Spinner } from '../Ui/kit';
-import { useToast } from '../Ui/Toast';
+import { useToast } from '../Ui/useToast';
 import { ALL_DISTRICTS } from '../../utils/rwanda';
 import {
   OSM_TYPES, facilityTypeLabel, searchOsmFacilities, importOsmFacilities, type FacilityType, type OsmSearchResult,

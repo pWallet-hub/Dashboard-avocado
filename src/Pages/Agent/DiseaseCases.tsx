@@ -8,7 +8,7 @@ import {
 import { listFarmsPage, type Farm } from '../../services/farmsService';
 import { listUsersPage, type FarmerUser } from '../../services/usersService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem, type Tone,
@@ -78,7 +78,7 @@ export const FarmerFarmPicker = ({ farmerId, farmId, onChange }: FarmerFarmPicke
     let alive = true;
     const t = setTimeout(() => {
       listUsersPage('farmers', { search: search.trim() || undefined, limit: 50 })
-        .then((res) => alive && setFarmers(res.data as FarmerUser[])) // /users/farmers flattens the farmer profile onto each user
+        .then((res) => alive && setFarmers(res.data))
         .catch(() => alive && setFarmers([]));
     }, 300);
     return () => { alive = false; clearTimeout(t); };

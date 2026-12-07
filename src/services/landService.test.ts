@@ -3,8 +3,8 @@ import type { AxiosResponse } from 'axios';
 import * as land from './landService';
 import * as surveys from './surveysService';
 import apiClient from './apiClient';
-import { toRwandaPhone } from '../Pages/Login/ClaimAccount';
-import { ringToGeoJson, geoJsonToRing, areaSqm } from '../components/Map/ParcelEditor';
+import { toRwandaPhone } from '../utils/phone';
+import { ringToGeoJson, geoJsonToRing, areaSqm } from '../components/Map/parcelGeometry';
 
 vi.mock('./apiClient', () => {
   const mockApiClient = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };

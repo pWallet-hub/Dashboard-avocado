@@ -1,5 +1,5 @@
 import apiClient, { extractData, type ApiError } from './apiClient';
-import type { Page } from './farmsService';
+import type { Page } from './apiClient';
 
 /**
  * Harvest forecasts (dash-api /api/forecasting).
@@ -175,7 +175,7 @@ export async function compareForecast(options: Pick<ForecastListOptions, 'foreca
   }
 }
 
-// Aggregated forecast vs actual by district/province (admin/agent)
+// Aggregated forecast vs actual per province for one forecast_year (admin/agent)
 export async function getRegionalForecast(options: Pick<ForecastListOptions, 'forecast_year'> = {}): Promise<RegionalForecast[]> {
   try {
     const params: ForecastListOptions = {};

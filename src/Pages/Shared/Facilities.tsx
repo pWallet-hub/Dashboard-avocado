@@ -4,8 +4,8 @@ import {
   listFacilities, saveFacility, deleteFacility, currentPosition, directionsUrl, FACILITY_TYPES, facilityTypeLabel,
   type Facility, type FacilityInput, type FacilityType,
 } from '../../services/facilitiesService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import OsmImportDialog from '../../components/Facilities/OsmImportDialog';
 import { Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, Spinner, Dialog, Pagination, Table, Td } from '../../components/Ui/kit';
 import { ALL_DISTRICTS } from '../../utils/rwanda';

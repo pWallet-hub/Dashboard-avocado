@@ -1,5 +1,5 @@
 import apiClient, { extractData, type ApiError } from './apiClient';
-import type { Page } from './farmsService';
+import type { Page } from './apiClient';
 
 /** ISO 8601 timestamp as sent by the API. */
 type Timestamp = string;

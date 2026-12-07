@@ -23,8 +23,9 @@ export const fmtDateTime = (d: DateLike): string =>
   d ? new Date(d).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 export const humanize = (s: string | null | undefined): string => (s ? String(s).replace(/[_-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '—');
 export const errMsg = (e: unknown, fallback = 'Something went wrong'): string => {
+  // apiClient builds the message from the API response (field errors included).
   const err = e as ApiError | null | undefined;
-  return err?.response?.data?.message || err?.message || fallback;
+  return err?.message || fallback;
 };
 
 export const PRODUCT_CATEGORIES: string[] = ['seeds', 'fertilizers', 'pest_management', 'tools', 'irrigation', 'harvesting', 'containers', 'protection', 'produce'];

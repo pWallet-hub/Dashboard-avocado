@@ -15,8 +15,8 @@ import {
 } from '../../services/trainingService';
 import type { PaginationMeta } from '../../services/productsService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,

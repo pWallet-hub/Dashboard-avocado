@@ -3,7 +3,8 @@ import { MapContainer, Marker, Polygon, Polyline, useMap, useMapEvents, ScaleCon
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapPin, PenLine, Undo2, Trash2, LocateFixed, Footprints, FileUp } from 'lucide-react';
-import { readBoundaryFile, type GeoJsonPolygon, type LatLngRing } from '../../services/landService';
+import { readBoundaryFile, type LatLngRing } from '../../services/landService';
+import { areaSqm } from './parcelGeometry';
 import { BaseLayers } from './FarmMapView';
 import { RWANDA_CENTER } from '../../utils/rwanda';
 
@@ -37,21 +38,6 @@ const cornerIcon = L.divIcon({
 
 /** GPS readings worse than this are too rough for a farm corner. */
 export const MAX_CORNER_ACCURACY_M = 25;
-
-/** Geodesic area of a [lat,lng] ring in m² (same formula as the API). */
-// Takes plain number[][] too, so callers with untyped [lat, lng] arrays need no cast.
-export function areaSqm(latlngs: number[][]): number {
-  if (latlngs.length < 3) return 0;
-  const R = 6378137;
-  const rad = (d: number) => (d * Math.PI) / 180;
-  let a = 0;
-  for (let i = 0; i < latlngs.length; i++) {
-    const [lat1, lng1] = latlngs[i];
-    const [lat2, lng2] = latlngs[(i + 1) % latlngs.length];
-    a += rad(lng2 - lng1) * (2 + Math.sin(rad(lat1)) + Math.sin(rad(lat2)));
-  }
-  return Math.abs((a * R * R) / 2);
-}
 
 /** Boundary corners only make sense at field level; at country zoom one click is kilometres off. */
 export const MIN_DRAW_ZOOM = 15;
@@ -266,13 +252,3 @@ export default function ParcelEditor<V extends ParcelValue = ParcelValue>({ valu
     </div>
   );
 }
-
-/** GeoJSON Polygon ([lng,lat], closed) ⇄ editor ring ([lat,lng], open). */
-export const ringToGeoJson = (ring: number[][]): GeoJsonPolygon | null =>
-  ring.length >= 3 ? { type: 'Polygon', coordinates: [[...ring.map(([lat, lng]) => [lng, lat]), [ring[0][1], ring[0][0]]]] } : null;
-
-export const geoJsonToRing = (polygon: { coordinates?: number[][][] } | null | undefined): LatLngRing => {
-  const coords = polygon?.coordinates?.[0];
-  if (!Array.isArray(coords) || coords.length < 4) return [];
-  return coords.slice(0, -1).map(([lng, lat]): [number, number] => [lat, lng]);
-};

@@ -7,8 +7,8 @@ import {
   type SupplierHistory, type SupplierInput,
 } from '../../services/marketStorageService';
 import type { Pagination as PageMeta } from '../../services/usersService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog,
   Pagination, Badge, Tabs, StatGrid, StatCard, type Tone,

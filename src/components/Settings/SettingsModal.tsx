@@ -16,8 +16,11 @@ import {
   Volume2,
   type LucideIcon
 } from 'lucide-react';
+import { changePassword } from '../../services/authService';
+import { useToast } from '../Ui/useToast';
+import { errorMessage } from '../../utils/errorMessage';
 
-/** Preferences kept in localStorage under `settings_<email>`. */
+/** Preferences kept in this browser's localStorage under `settings_<email>` (not sent to the server). */
 export interface UserSettings {
   language: string;
   timezone: string;
@@ -49,6 +52,7 @@ export interface SettingsModalProps {
 }
 
 const SettingsModal = ({ user, isOpen, onClose }: SettingsModalProps) => {
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState<SettingsTab>('account');
   const [settings, setSettings] = useState<UserSettings>(() => {
     const savedSettings = localStorage.getItem(`settings_${user?.email}`);
@@ -84,7 +88,9 @@ const SettingsModal = ({ user, isOpen, onClose }: SettingsModalProps) => {
   });
 
   const [showPassword, setShowPassword] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
 
   const handleSettingChange = <K extends keyof UserSettings>(key: K, value: UserSettings[K]) => {
@@ -96,8 +102,29 @@ const SettingsModal = ({ user, isOpen, onClose }: SettingsModalProps) => {
 
   const handleSave = () => {
     localStorage.setItem(`settings_${user?.email}`, JSON.stringify(settings));
-    // Show success message or toast
-    alert('Settings saved successfully!');
+    toast.success('Preferences saved on this device');
+  };
+
+  // PUT /auth/password (dash-api validatePasswordChange: currentPassword, newPassword).
+  const handleChangePassword = async () => {
+    if (!currentPassword) { toast.error('Enter your current password'); return; }
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&]).{8,}$/.test(newPassword)) {
+      toast.error('New password needs 8+ characters with upper and lower case letters, a number and a symbol (@$!%*?&)');
+      return;
+    }
+    if (newPassword !== confirmPassword) { toast.error('New passwords do not match'); return; }
+    setPwSaving(true);
+    try {
+      await changePassword({ currentPassword, newPassword });
+      toast.success('Password updated');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (e) {
+      toast.error(errorMessage(e, 'Failed to update password'));
+    } finally {
+      setPwSaving(false);
+    }
   };
 
   const tabs: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
@@ -153,6 +180,20 @@ const SettingsModal = ({ user, isOpen, onClose }: SettingsModalProps) => {
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
+              Current Password
+            </label>
+            <input
+              type={showPassword ? 'text' : 'password'}
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
+              placeholder="Enter current password"
+              autoComplete="current-password"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
               New Password
             </label>
             <div className="relative">
@@ -187,18 +228,12 @@ const SettingsModal = ({ user, isOpen, onClose }: SettingsModalProps) => {
           </div>
 
           <button
-            onClick={() => {
-              if (newPassword === confirmPassword && newPassword.length >= 6) {
-                alert('Password updated successfully!');
-                setNewPassword('');
-                setConfirmPassword('');
-              } else {
-                alert('Passwords do not match or are too short (minimum 6 characters)');
-              }
-            }}
-            className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-md transition-colors"
+            type="button"
+            onClick={handleChangePassword}
+            disabled={pwSaving}
+            className="px-4 py-2 bg-green-500 hover:bg-green-600 disabled:opacity-60 text-white rounded-md transition-colors"
           >
-            Update Password
+            {pwSaving ? 'Updating…' : 'Update Password'}
           </button>
         </div>
       </div>
@@ -493,7 +528,8 @@ const SettingsModal = ({ user, isOpen, onClose }: SettingsModalProps) => {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end px-4 py-3 border-t border-gray-200 bg-gray-50">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-gray-200 bg-gray-50">
+          <p className="text-xs text-gray-500">Preferences are stored in this browser only. Your password is changed on the server right away.</p>
           <div className="flex space-x-3">
             <button
               onClick={onClose}
@@ -506,7 +542,7 @@ const SettingsModal = ({ user, isOpen, onClose }: SettingsModalProps) => {
               className="flex items-center px-3 py-2 text-sm bg-green-500 hover:bg-green-600 text-white rounded-md transition-colors"
             >
               <Save className="w-4 h-4 mr-1" />
-              Save Changes
+              Save preferences
             </button>
           </div>
         </div>

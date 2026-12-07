@@ -3,8 +3,8 @@ import { Store, Plus, Search, Download, Eye, Pencil, Trash2, Wallet, Ban } from 
 import AddShopForm from '../../../components/AddShopForm/AddShopForm';
 import { getAllShops, deleteShop, exportShopsToExcel, type Shop } from '../../../services/shopService';
 import { RWANDA_PROVINCES } from '../../../utils/rwanda';
-import { useToast } from '../../../components/Ui/Toast';
-import { useConfirm } from '../../../components/Ui/ConfirmDialog';
+import { useToast } from '../../../components/Ui/useToast';
+import { useConfirm } from '../../../components/Ui/useConfirm';
 import { Card, StatGrid, StatCard, Badge, Button, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Pagination } from '../../../components/Ui/kit';
 import ShopDetailDialog from './ShopDetailDialog';
 import { errMsg, rwf } from './utils';

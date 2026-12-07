@@ -5,8 +5,8 @@ import {
   type ForecastInput, type HarvestForecast, type RegionalForecast,
 } from '../../services/forecastingService';
 import { listFarmsPage, type Farm, type Pagination as PageInfo } from '../../services/farmsService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,

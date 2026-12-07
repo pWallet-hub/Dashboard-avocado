@@ -3,11 +3,11 @@ import { Link } from 'react-router-dom';
 import { ShoppingCart, Minus, Plus, Trash2, Package, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { getCart, updateCartItem, removeCartItem, clearCart, checkout, type CartItem, type CartState } from '../../services/cartService';
 import type { Order, PaymentMethod } from '../../services/orderService';
-import { getFarmerInformation, type FarmerInformation } from '../../services/farmer-information';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { getFarmerInformation } from '../../services/farmer-information';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import { Page, PageHeader, Card, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog } from '../../components/Ui/kit';
-import { rwf, errMsg, farmLocationFromProfile } from './farmerShared';
+import { rwf, errMsg, farmLocationFromProfile, farmerInfoBody } from './farmerShared';
 
 const PAYMENT_METHODS: Array<{ value: PaymentMethod; label: string }> = [
   { value: 'cash', label: 'Cash on delivery' },
@@ -49,8 +49,7 @@ export default function Cart() {
   useEffect(() => {
     getFarmerInformation()
       .then((res) => {
-        // Older API versions sent the record without the envelope.
-        const body = (res?.data || res) as Partial<FarmerInformation> | undefined;
+        const body = farmerInfoBody(res);
         const loc = farmLocationFromProfile(body?.farmer_profile);
         const address = [loc.village, loc.cell, loc.sector, loc.district, loc.province].filter(Boolean).join(', ');
         if (address) setForm((f) => (f.shipping_address ? f : { ...f, shipping_address: address }));
@@ -119,8 +118,7 @@ export default function Cart() {
     setCheckingOut(true);
     try {
       const res = await checkout(form.notes.trim(), { shipping_address: form.shipping_address.trim(), payment_method: form.payment_method });
-      // Some API versions sent the order itself rather than { order }.
-      setCompletedOrder((res?.order || res) as Order);
+      setCompletedOrder(res.order);
       setShowCheckout(false);
       setForm((f) => ({ ...f, notes: '' }));
       toast.success('Order placed');

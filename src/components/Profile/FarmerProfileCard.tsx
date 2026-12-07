@@ -6,9 +6,11 @@ import {
 } from '../../services/farmer-information';
 import type { ApiError } from '../../services/apiClient';
 import { updateProfile } from '../../services/authService';
-import { useToast } from '../Ui/Toast';
+import { useToast } from '../Ui/useToast';
 import { Page, PageHeader, Card, Badge, Button, Field, inputClass, ErrorState, Spinner, Dialog, Tabs } from '../Ui/kit';
 import ProfilePictureUploader from './ProfilePictureUploader';
+import { isValidPhone, PHONE_HINT } from './phone';
+import { cachePicture } from './profilePicture';
 import LocationPicker from '../Location/LocationPicker';
 import { Link } from 'react-router-dom';
 import { CardFront } from './MembershipCard';
@@ -112,7 +114,7 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }: F
   const validate = () => {
     const e: FormErrors = {};
     if (!form.full_name.trim() || form.full_name.trim().length < 2) e.full_name = 'Enter your full name';
-    if (form.phone && !/^\+?[0-9 ]{10,15}$/.test(form.phone.trim())) e.phone = 'Enter a valid phone number, e.g. +250788123456';
+    if (form.phone.trim() && !isValidPhone(form.phone)) e.phone = PHONE_HINT;
     INT_FIELDS.concat(FLOAT_FIELDS).forEach((k) => {
       if (form[k] !== '' && (Number.isNaN(Number(form[k])) || Number(form[k]) < 0)) e[k] = 'Must be a positive number';
     });
@@ -158,15 +160,7 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }: F
 
   const savePicture = async (url: string | null) => {
     await updateFarmerInformation({ image: url });
-    const key = localStorage.getItem('username') || user?.email;
-    try {
-      if (key) {
-        if (url) localStorage.setItem(`profilePic_${key}`, url);
-        else localStorage.removeItem(`profilePic_${key}`);
-      }
-    } catch {
-      /* storage full / blocked — the server copy is what matters */
-    }
+    cachePicture(url, user?.email);
     // The uploader only renders once data is loaded, so d is never null here.
     setData((d) => (d ? { ...d, farmer_profile: { ...(d?.farmer_profile || {}), image: url } } : d));
     toast.success(url ? 'Profile picture updated' : 'Profile picture removed');

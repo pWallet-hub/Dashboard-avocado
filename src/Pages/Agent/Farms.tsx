@@ -17,7 +17,7 @@ import type { DiseaseSeverity } from '../../services/diseasesService';
 import type { ApiError } from '../../services/apiClient';
 import type { FarmerLocation, LocationKey } from './agentHelpers';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS } from '../../utils/rwanda';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type Tone,

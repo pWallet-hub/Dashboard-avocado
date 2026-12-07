@@ -474,18 +474,18 @@ function SoilWater({ soil, balance, thresholds }: SoilWaterProps) {
 }
 
 function Sources({ sources, thresholds }: { sources?: WeatherSource[]; thresholds?: Thresholds }) {
-  const t: Thresholds = thresholds || {};
-  const rules = t.spray
-    ? [
-        `Spraying: wind below ${t.spray.maxWindKmh} km/h (gusts below ${t.spray.maxGustKmh}), not above ${t.spray.maxTempC}°C, between ${t.spray.firstHour}:00 and ${t.spray.lastHour}:00, and no rain (≥ ${t.spray.rainMm} mm or ≥ ${t.spray.rainProbabilityPct}% chance) for ${t.spray.dryHoursAfter} hours after.`,
-        `Watering: last 7 days rain minus ET0 below ${t.irrigation.deficitMm} mm (strong at ${t.irrigation.severeDeficitMm} mm) or topsoil below ${Math.round(t.irrigation.drySoilM3 * 100)}%, unless ${t.irrigation.rainSoonMm} mm or more of rain is due in 3 days.`,
-        `Disease: hours with humidity ≥ ${t.disease.wetHumidityPct}% or rain, at ${t.disease.warmMinC}–${t.disease.warmMaxC}°C, in the next 48 h (some risk from ${t.disease.moderateHours} h, high from ${t.disease.highHours} h). Root rot: ≥ ${t.disease.waterlogRain7dMm} mm rain in 7 days or root-zone soil ≥ ${Math.round(t.disease.waterlogSoilM3 * 100)}%.`,
-        `Heat: ${t.heat.cautionC}°C or more (warning from ${t.heat.dangerC}°C). Cold nights: ${t.heat.coldC}°C or less.`,
-        `Heavy rain: ${t.rain.heavyDayMm} mm in a day or ${t.rain.intenseHourMm} mm in an hour (very heavy from ${t.rain.veryHeavyDayMm} mm). Strong wind: gusts ${t.rain.strongGustKmh} km/h or more. Thunderstorms from the forecast weather code.`,
-        `Harvest day: rain ≤ ${t.harvest.maxRainMm} mm, rain chance ≤ ${t.harvest.maxRainProbabilityPct}%, gusts below ${t.harvest.maxGustKmh} km/h.`,
-        `Compared with normal: below ${t.normal.muchDrierPct}% much drier, below ${t.normal.drierPct}% drier, up to ${t.normal.wetterPct}% normal, up to ${t.normal.muchWetterPct}% wetter, above that much wetter.`,
-      ]
-    : [];
+  // Any group may be missing from a partial thresholds object: only describe the ones present.
+  const t: Partial<Thresholds> = thresholds || {};
+  const { spray, irrigation, disease, heat, rain, harvest, normal } = t;
+  const rules = [
+    spray && `Spraying: wind below ${spray.maxWindKmh} km/h (gusts below ${spray.maxGustKmh}), not above ${spray.maxTempC}°C, between ${spray.firstHour}:00 and ${spray.lastHour}:00, and no rain (≥ ${spray.rainMm} mm or ≥ ${spray.rainProbabilityPct}% chance) for ${spray.dryHoursAfter} hours after.`,
+    irrigation && `Watering: last 7 days rain minus ET0 below ${irrigation.deficitMm} mm (strong at ${irrigation.severeDeficitMm} mm) or topsoil below ${Math.round(irrigation.drySoilM3 * 100)}%, unless ${irrigation.rainSoonMm} mm or more of rain is due in 3 days.`,
+    disease && `Disease: hours with humidity ≥ ${disease.wetHumidityPct}% or rain, at ${disease.warmMinC}–${disease.warmMaxC}°C, in the next 48 h (some risk from ${disease.moderateHours} h, high from ${disease.highHours} h). Root rot: ≥ ${disease.waterlogRain7dMm} mm rain in 7 days or root-zone soil ≥ ${Math.round(disease.waterlogSoilM3 * 100)}%.`,
+    heat && `Heat: ${heat.cautionC}°C or more (warning from ${heat.dangerC}°C). Cold nights: ${heat.coldC}°C or less.`,
+    rain && `Heavy rain: ${rain.heavyDayMm} mm in a day or ${rain.intenseHourMm} mm in an hour (very heavy from ${rain.veryHeavyDayMm} mm). Strong wind: gusts ${rain.strongGustKmh} km/h or more. Thunderstorms from the forecast weather code.`,
+    harvest && `Harvest day: rain ≤ ${harvest.maxRainMm} mm, rain chance ≤ ${harvest.maxRainProbabilityPct}%, gusts below ${harvest.maxGustKmh} km/h.`,
+    normal && `Compared with normal: below ${normal.muchDrierPct}% much drier, below ${normal.drierPct}% drier, up to ${normal.wetterPct}% normal, up to ${normal.muchWetterPct}% wetter, above that much wetter.`,
+  ].filter((r): r is string => Boolean(r));
   return (
     <Card title="Sources" subtitle="Where every number on this page comes from">
       <div id="weather-sources" className="scroll-mt-24" />

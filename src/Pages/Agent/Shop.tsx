@@ -8,8 +8,8 @@ import {
 } from '../../services/cartService';
 import type { Order, PaymentMethod } from '../../services/orderService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Dialog, Pagination, Tabs,
@@ -162,8 +162,7 @@ export default function Shop() {
         const res = await listFarmers({ limit: 20, search: farmerQuery.trim() || undefined });
         if (!cancelled) setFarmers(Array.isArray(res?.data) ? res.data : []);
       } catch (err) {
-        const apiErr = err as ApiError;
-        if (!cancelled) toast.error(apiErr.response?.data?.message || apiErr.message || 'Failed to load farmers');
+        if (!cancelled) toast.error((err as ApiError).message || 'Failed to load farmers');
       } finally {
         if (!cancelled) setFarmersLoading(false);
       }
@@ -201,7 +200,12 @@ export default function Shop() {
       toast.error(`Only ${item.product?.quantity} in stock`);
       return;
     }
-    changeCart(item.product_id, () => (qty <= 0 ? removeCartItem(item.product_id) : updateCartItem(item.product_id, qty)));
+    // DELETE /cart/items/:id answers data: null, so fetch the cart again to keep the other items.
+    changeCart(item.product_id, async () => {
+      if (qty > 0) return updateCartItem(item.product_id, qty);
+      await removeCartItem(item.product_id);
+      return getCart();
+    });
   };
 
   const emptyTheCart = async () => {
@@ -248,8 +252,7 @@ export default function Shop() {
         payment_method: paymentMethod,
         ...(mode === 'farmer' && farmer?.id ? { farmer_id: farmer.id } : {}),
       });
-      // checkout returns { order }; the fallback covers an API that answers with the order itself
-      setPlacedOrder(res?.order || (res as unknown as Order));
+      setPlacedOrder(res.order);
       setCheckoutOpen(false);
       toast.success('Order placed');
       loadCart();

@@ -6,10 +6,11 @@ import {
 } from 'lucide-react';
 import { listServiceRequestsForAgentPage, type ServiceRequest } from '../../services/serviceRequestsService';
 import { listVisitsPage, type Visit } from '../../services/visitsService';
-import { listFarmers, type Pagination } from '../../services/usersService';
+import { listFarmers } from '../../services/usersService';
 import type { ApiError } from '../../services/apiClient';
 import { listFarmsPage } from '../../services/farmsService';
 import { statusMeta, typeLabel, uiType, formatDate } from '../Admin/serviceRequests/helpers';
+import { MISSING_ID_MSG } from './agentHelpers';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, EmptyState, ErrorState, Spinner, Table, Td,
 } from '../../components/Ui/kit';
@@ -63,8 +64,8 @@ export default function Agent() {
     setLoading(true);
     setError(null);
     try {
-      // `me` comes from localStorage; the route guard ensures an agent is signed in.
-      const agentId = me as string;
+      if (!me) throw new Error(MISSING_ID_MSG);
+      const agentId = me;
       const count = async (status: string) => (await listServiceRequestsForAgentPage(agentId, { status, limit: 1 })).pagination.total || 0;
       const [assigned, approved, inProgress, completed, recent, visits, farmers, farms] = await Promise.all([
         count('assigned'),
@@ -87,7 +88,7 @@ export default function Agent() {
           .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime())
           .slice(0, 5),
         overdueVisits: visits.data.filter((v) => new Date(v.scheduled_at).getTime() < now).length,
-        farmers: (farmers?.meta?.pagination as Pagination | undefined)?.total ?? 0,
+        farmers: farmers?.meta?.pagination?.total ?? 0,
         farms: farms.pagination.total ?? 0,
       });
     } catch (err) {

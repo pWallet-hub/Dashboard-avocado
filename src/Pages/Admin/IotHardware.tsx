@@ -9,7 +9,7 @@ import {
   type GatewayStatus, type GatewayUpdate,
 } from '../../services/iotService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, Spinner, ErrorState, Dialog, Table, Td, Tabs,
   type Tone,

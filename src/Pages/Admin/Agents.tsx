@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { errorMessage as errMsg } from '../../utils/errorMessage';
 import { Link } from 'react-router-dom';
 import { UserCheck, Plus, Search, Eye, Pencil, Trash2, Power, IdCard, Users as UsersIcon, ClipboardCheck, MapPinned, KeyRound } from 'lucide-react';
 import {
@@ -8,8 +9,8 @@ import {
 import { getAgentProfileById, updateAgentProfileById, type AgentInformation, type AgentProfile, type AgentProfileInput } from '../../services/agent-information';
 import { getAgentAnalytics, type AgentPerformance } from '../../services/analyticsService';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import TerritoryDialog from '../../components/Agents/TerritoryDialog';
 import { describeArea, type AreaDescription } from '../../utils/rwandaLocations';
 import {
@@ -18,13 +19,10 @@ import {
 
 const PAGE_SIZE = 15;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-/** Error shape this page reads: an ApiError whose envelope may carry express-validator style errors. */
-type ErrorLike = { message?: string; response?: { data?: { errors?: Array<{ msg?: string }>; message?: string } } } | null | undefined;
-const errMsg = (e: unknown, fallback: string): string => {
-  const err = e as ErrorLike;
-  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
-};
 const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleDateString() : '—');
+/** First territory that is really a list; legacy profiles can hold a string or object here. */
+const territoryList = (...candidates: unknown[]): (AreaDescription | string)[] =>
+  (candidates.find(Array.isArray) as (AreaDescription | string)[] | undefined) ?? [];
 
 const emptyAgent = () => ({
   full_name: '', email: '', phone: '', province: '', district: '', sector: '', specialization: '', experience: '', certification: '',
@@ -371,7 +369,7 @@ export default function Agents() {
                 <Detail label="Phone" value={dialog.agent.phone} />
                 <Detail label="Joined" value={fmtDate(dialog.agent.created_at)} />
                 <Detail label="Area" value={[dp.sector ?? dialog.agent.sector, dp.district ?? dialog.agent.district, dp.province ?? dialog.agent.province].filter(Boolean).join(', ')} />
-                <Detail label="Area served" value={((dp.territory ?? dialog.agent.territory ?? []) as (AreaDescription | string)[]).map(describeArea).join('; ') || 'None assigned'} />
+                <Detail label="Area served" value={territoryList(dp.territory, dialog.agent.territory).map(describeArea).join('; ') || 'None assigned'} />
                 <Detail label="Specialization" value={dp.specialization ?? dialog.agent.specialization} />
                 <Detail label="Experience" value={dp.experience ?? dialog.agent.experience} />
                 <Detail label="Certification" value={dp.certification ?? dialog.agent.certification} />

@@ -12,8 +12,8 @@ import {
 } from '../../services/documentsService';
 import type { Pagination as PageInfo } from '../../services/farmsService';
 import { listUsersPage, type User } from '../../services/usersService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,

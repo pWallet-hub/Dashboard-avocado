@@ -3,8 +3,8 @@ import { ShoppingCart, Search, Plus, RefreshCw, Eye, XCircle, ArrowRight } from 
 import { updateOrder, updateOrderStatus, type Order, type OrderStatus, type PaymentStatus } from '../../services/orderService';
 import { getShopCustomers, type Customer } from '../../services/marketStorageService';
 import type { Product } from '../../services/productsService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog,
   Pagination, Tabs,
@@ -89,8 +89,12 @@ const ShopOrders = () => {
   const rows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const selected = orders.find((o) => o.id === selectedId) || null;
 
-  /** updateOrderStatus may answer { success: true } without the order; then nothing matches. */
-  const replace = (updated: Order | { success: true }) => setOrders((os) => os.map((o) => ('id' in updated && o.id === updated.id ? { ...o, ...updated } : o)));
+  /**
+   * Apply the change we asked for, then whatever the server sent back. updateOrderStatus may answer
+   * { success: true } without the order, so the requested fields are applied regardless.
+   */
+  const replace = (id: string, change: Partial<Order>, updated: Order | { success: true } | null | undefined) =>
+    setOrders((os) => os.map((o) => (o.id === id ? { ...o, ...change, ...(updated && 'id' in updated ? updated : {}) } : o)));
 
   const changeStatus = async (order: Order, status: OrderStatus) => {
     if (status === 'cancelled') {
@@ -99,7 +103,7 @@ const ShopOrders = () => {
     }
     setBusy(true);
     try {
-      replace(await updateOrderStatus(order.id, status));
+      replace(order.id, { status }, await updateOrderStatus(order.id, status));
       toast.success(`Order ${order.order_number} is now ${humanize(status).toLowerCase()}`);
     } catch (err) {
       toast.error(errMsg(err, 'Could not update the order'));
@@ -112,7 +116,7 @@ const ShopOrders = () => {
     if (payment_status === order.payment_status) return;
     setBusy(true);
     try {
-      replace(await updateOrder(order.id, { payment_status }));
+      replace(order.id, { payment_status }, await updateOrder(order.id, { payment_status }));
       toast.success(`Payment marked ${humanize(payment_status).toLowerCase()}`);
     } catch (err) {
       toast.error(errMsg(err, 'Could not update payment status'));

@@ -7,7 +7,7 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGri
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, Table, Td, EmptyState, Spinner, type IconType,
 } from '../../components/Ui/kit';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   getSurveyAnalytics, listSurveys, getSurvey, exportSurveys,
   type LabelCount, type Survey, type SurveyAnalytics, type SurveyRate,
@@ -260,7 +260,7 @@ function Records({ filters }: { filters: SurveyFilterState }) {
             <span className="text-slate-500">{fmt(res.pagination.total)} records</span>
             <div className="flex items-center gap-2">
               <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
-              <span className="text-slate-500">Page {page} of {Math.max(1, res.pagination.totalPages as number)}</span>
+              <span className="text-slate-500">Page {page} of {Math.max(1, Number(res.pagination.totalPages) || 1)}</span>
               <Button variant="secondary" size="sm" disabled={!res.pagination.hasNext} onClick={() => setPage((p) => p + 1)}>Next</Button>
             </div>
           </div>

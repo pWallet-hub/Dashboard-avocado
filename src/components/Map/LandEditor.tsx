@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BadgeCheck, CheckCircle2, AlertTriangle, Save, Search, ShieldCheck, ExternalLink } from 'lucide-react';
-import ParcelEditor, { ringToGeoJson, geoJsonToRing, areaSqm, type LatLngPoint } from './ParcelEditor';
+import ParcelEditor, { type LatLngPoint } from './ParcelEditor';
+import { ringToGeoJson, geoJsonToRing, areaSqm } from './parcelGeometry';
 import { Button, Field, inputClass, Badge, Spinner, ErrorState } from '../Ui/kit';
-import { useToast } from '../Ui/Toast';
+import { useToast } from '../Ui/useToast';
 import {
   getFarmLand, saveFarmLand, verifyFarmLand, checkUpi, looksLikeUpi, formatArea, RWASIS_PORTAL_URL,
   type FarmLand, type FarmLandInput, type LatLngRing, type SavedFarmLand, type UpiCheck, type VerifiedFarmLand,

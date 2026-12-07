@@ -12,8 +12,8 @@ import {
   createCell,
   createVillage,
 } from '../../services/geographyService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import { Page, PageHeader, Card, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Dialog } from '../../components/Ui/kit';
 
 type Level = 'province' | 'district' | 'sector' | 'cell' | 'village';

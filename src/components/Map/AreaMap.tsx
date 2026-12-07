@@ -4,6 +4,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { ArrowLeft } from 'lucide-react';
 import { BaseLayers } from './FarmMapView';
+import { escapeHtml } from './mapUtils';
 import { Card, Button, Spinner, ErrorState, Table, Td, inputClass } from '../Ui/kit';
 import { RWANDA_CENTER } from '../../utils/rwanda';
 import {
@@ -100,7 +101,7 @@ export default function AreaMap({ height = 520 }: AreaMapProps) {
                     const name = f.properties[level] as string; // district / sector name
                     const r = byArea.get(String(name).toLowerCase());
                     layer.bindTooltip(
-                      `<b>${name}</b><br/>${r ? `${r.farmers.toLocaleString()} farmers · ${r.farms.toLocaleString()} farms<br/>${r.trees.toLocaleString()} trees · ${r.hectares} ha<br/>${r.on_map} on the map · ${r.activated} activated` : 'No farms yet'}`,
+                      `<b>${escapeHtml(name)}</b><br/>${r ? `${r.farmers.toLocaleString()} farmers · ${r.farms.toLocaleString()} farms<br/>${r.trees.toLocaleString()} trees · ${r.hectares} ha<br/>${r.on_map} on the map · ${r.activated} activated` : 'No farms yet'}`,
                       { sticky: true }
                     );
                     if (!district) layer.on('click', () => setDistrict(name));

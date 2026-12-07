@@ -1,4 +1,4 @@
-import apiClient, { extractData, type ApiError } from './apiClient';
+import apiClient, { extractData, extractListPage, type ApiError, type ListPageInfo } from './apiClient';
 
 /**
  * Orders (dash-api /api/orders). Types mirror dash-api src/routes/orders.ts,
@@ -60,13 +60,8 @@ export interface Order {
   items: OrderItem[];
 }
 
-/** Pagination shape this service builds for its callers. */
-export interface OrderPagination {
-  currentPage: number;
-  totalPages: number;
-  totalItems: number;
-  itemsPerPage: number;
-}
+/** Pagination shape this service returns, mapped from the API's meta.pagination. */
+export type OrderPagination = ListPageInfo;
 
 export interface OrderList {
   data: Order[];
@@ -134,45 +129,7 @@ export async function listOrders(options: OrderQuery = {}): Promise<OrderList> {
     if (options.amount_max) params.amount_max = options.amount_max;
     if (options.search) params.search = options.search;
 
-    const response = await apiClient.get('/orders', { params });
-    const extractedData = extractData<Order[] | Wrapped<Order[]> | null>(response);
-
-    // Handle different response structures
-    if (extractedData && !Array.isArray(extractedData) && extractedData.data) {
-      // Standard API response with data property
-      return {
-        data: Array.isArray(extractedData.data) ? extractedData.data : [],
-        pagination: extractedData.pagination || {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: extractedData.data ? extractedData.data.length : 0,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    } else if (Array.isArray(extractedData)) {
-      // Direct array response
-      return {
-        data: extractedData,
-        pagination: {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: extractedData.length,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    } else {
-      // Unexpected response structure
-      console.warn('Unexpected response structure:', extractedData);
-      return {
-        data: [],
-        pagination: {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: 0,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    }
+    return extractListPage<Order>(await apiClient.get('/orders', { params }), options);
   } catch (error) {
     console.error('Error in listOrders:', error);
     throw new Error(failMessage(error, 'Failed to load orders'));
@@ -209,10 +166,6 @@ export async function createOrder(orderData: OrderCreate): Promise<Order> {
     // Validate required fields
     if (!orderData || typeof orderData !== 'object') {
       throw new Error("Order data is required");
-    }
-
-    if (!orderData.customer_id) {
-      throw new Error("Customer is required");
     }
 
     if (!orderData.items || !Array.isArray(orderData.items) || orderData.items.length === 0) {
@@ -333,41 +286,7 @@ export async function getOrdersForUser(
     if (options.limit) params.limit = options.limit;
     if (options.status) params.status = options.status;
 
-    const response = await apiClient.get(`/orders/user/${userId}`, { params });
-    const extractedData = extractData<Order[] | Wrapped<Order[]> | null>(response);
-
-    // Handle different response structures
-    if (extractedData && !Array.isArray(extractedData) && extractedData.data) {
-      return {
-        data: Array.isArray(extractedData.data) ? extractedData.data : [],
-        pagination: extractedData.pagination || {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: extractedData.data ? extractedData.data.length : 0,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    } else if (Array.isArray(extractedData)) {
-      return {
-        data: extractedData,
-        pagination: {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: extractedData.length,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    } else {
-      return {
-        data: [],
-        pagination: {
-          currentPage: 1,
-          totalPages: 1,
-          totalItems: 0,
-          itemsPerPage: options.limit || 10
-        }
-      };
-    }
+    return extractListPage<Order>(await apiClient.get(`/orders/user/${userId}`, { params }), options);
   } catch (error) {
     console.error('Error in getOrdersForUser:', error);
     throw new Error(failMessage(error, 'Failed to get user orders'));

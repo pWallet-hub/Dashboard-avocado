@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Package, ArrowLeft, ShoppingCart, Minus, Plus } from 'lucide-react';
 import { getProductById, type Product as ProductRecord } from '../../services/productsService';
 import { addCartItem } from '../../services/cartService';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import { Page, PageHeader, Card, Badge, Button, EmptyState, ErrorState, Spinner } from '../../components/Ui/kit';
 import { rwf, errMsg, categoryLabel, SHOP_CATEGORIES } from './farmerShared';
 
@@ -42,11 +42,15 @@ export default function Product() {
   const backPath = SHOP_CATEGORIES.find((c) => c.id === product?.category)?.path || '/dashboard/farmer/market';
 
   const addToCart = async () => {
+    if (!inStock) {
+      toast.error('This product is out of stock');
+      return;
+    }
     if (!Number.isInteger(qty) || qty < 1 || qty > stock) {
       toast.error(`Choose a quantity between 1 and ${stock}`);
       return;
     }
-    // Unreachable without a product: stock is then 0 and the check above returns.
+    // Unreachable without a product: inStock is then false and the check above returns.
     if (!product) return;
     setAdding(true);
     try {

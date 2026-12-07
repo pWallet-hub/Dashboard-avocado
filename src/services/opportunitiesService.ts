@@ -1,6 +1,6 @@
 import apiClient, { extractData, type ApiError } from './apiClient';
 import type { Tone } from '../components/Ui/kit';
-import type { PaginationMeta } from './productsService';
+import type { Pagination as PaginationMeta } from './apiClient';
 import type { Grade, PriceType } from './marketPricesService';
 
 /**

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { errorMessage as errMsg } from '../../utils/errorMessage';
 import { Receipt, Eye, Coins, Hash, Percent, CheckCircle2 } from 'lucide-react';
 import {
   listTransactionsPage, getTransactionsSummary, getTransactionById, updateTransactionStatus,
   type QueryParams, type Transaction, type TransactionStatus, type TransactionType, type TransactionsSummary,
 } from '../../services/marketStorageService';
 import type { Pagination as PageMeta } from '../../services/usersService';
-import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
   type Tone,
@@ -20,10 +20,6 @@ const statusTone: Record<TransactionStatus, Tone> = { completed: 'brand', pendin
 const label = (s: string | null | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
 const money = (n: unknown, cur = 'RWF') => `${Math.round(Number(n) || 0).toLocaleString()} ${cur}`;
 const fmt = (v: string | null | undefined) => (v ? new Date(v).toLocaleString() : '—');
-const errMsg = (e: unknown, fb: string) => {
-  const err = e as ApiError | null | undefined;
-  return err?.response?.data?.message || err?.message || fb;
-};
 
 const Detail = ({ label: l, value }: { label: ReactNode; value: ReactNode }) => (
   <div>

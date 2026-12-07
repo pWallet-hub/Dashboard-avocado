@@ -7,10 +7,10 @@ import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, input
 import LandEditor from '../../components/Map/LandEditor';
 import LocationPicker from '../../components/Location/LocationPicker';
 import { listMyFarms, addMyFarm, updateFarm, archiveFarm, type FarmInput, type FarmLocation, type MyFarm as MyFarmRecord } from '../../services/farmsService';
-import { getFarmerInformation, type FarmerInformation, type FarmerProfile } from '../../services/farmer-information';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
-import { farmLocationFromProfile } from './farmerShared';
+import { getFarmerInformation, type FarmerProfile } from '../../services/farmer-information';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
+import { farmLocationFromProfile, farmerInfoBody } from './farmerShared';
 
 const VARIETIES = ['Hass', 'Fuerte', 'Bacon', 'Zutano', 'Ettinger', 'Local'];
 const IRRIGATION = ['None (rain-fed)', 'Drip irrigation', 'Sprinkler', 'Furrow', 'Manual watering'];
@@ -64,8 +64,7 @@ export default function MyFarm() {
   useEffect(() => {
     load();
     getFarmerInformation()
-      // Older API versions sent the record without the envelope.
-      .then((r) => setProfile(((r?.data || r) as Partial<FarmerInformation> | undefined)?.farmer_profile || null))
+      .then((r) => setProfile(farmerInfoBody(r)?.farmer_profile || null))
       .catch(() => setProfile(null));
   }, [load]);
 
@@ -123,8 +122,7 @@ export default function MyFarm() {
       };
       if (form.id) {
         const { farm_name, ...rest } = payload;
-        // PUT /farms/:id reads farmName as well as farm_name; FarmInput only lists farm_name.
-        const update: FarmInput & { farmName: string } = {
+        const update: FarmInput = {
           farmName: farm_name,
           ...rest,
           ...(v.planting_year && { planting_date: `${v.planting_year}-01-01` }),

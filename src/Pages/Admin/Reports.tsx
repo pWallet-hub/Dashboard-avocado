@@ -19,13 +19,25 @@ import {
 import { listUsersPage, type User } from '../../services/usersService';
 import type { PaginationMeta } from '../../services/productsService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { reportsToCsv } from './reportsCsv';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
   type Tone,
 } from '../../components/Ui/kit';
+
+const downloadText = (text: string, filename: string, type: string) => {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+};
 
 // Backend enums (dash-api prisma/schema.prisma: ReportType, ReportStatus, ReportPriority).
 const REPORT_TYPES: ReportType[] = ['inspection', 'audit', 'assessment', 'survey', 'other'];
@@ -249,14 +261,24 @@ const Reports = () => {
   const handleExport = async () => {
     setExporting(true);
     try {
-      await exportReports({
-        format: 'csv',
-        report_type: filters.report_type,
-        status: filters.status,
-        agent_id: filters.agent_id,
-        from: filters.date_from,
-        to: filters.date_to,
-      });
+      if (filters.date_from || filters.date_to) {
+        // The export endpoint's from/to filter created_at, the list's date_from/date_to
+        // filter scheduled_date: build the CSV from the same list query the screen uses.
+        const all: Report[] = [];
+        for (let p = 1; p <= 50; p += 1) {
+          const res = await listReportsPage({ ...filters, page: p, limit: 100 });
+          all.push(...res.data);
+          if (res.data.length < 100 || p >= Number(res.pagination.totalPages || 1)) break;
+        }
+        downloadText(reportsToCsv(all), `reports-export-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
+      } else {
+        await exportReports({
+          format: 'csv',
+          report_type: filters.report_type,
+          status: filters.status,
+          agent_id: filters.agent_id,
+        });
+      }
     } catch (err) {
       toast.error((err as ApiError).message);
     } finally {

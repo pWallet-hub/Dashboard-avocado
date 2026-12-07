@@ -4,8 +4,8 @@ import {
   Upload, FileSpreadsheet, Download, AlertTriangle, XCircle, CheckCircle2, UserPlus, Link2, MapPinned, RotateCcw, Copy, Smartphone, Landmark, FolderOpen,
 } from 'lucide-react';
 import { Card, StatGrid, StatCard, Badge, Button, Table, Td, EmptyState } from '../../components/Ui/kit';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   previewSurveyImport,
   getImportBatch,

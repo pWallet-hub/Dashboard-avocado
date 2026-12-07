@@ -8,7 +8,8 @@
  * @module farmer-information
  */
 
-import apiClient, { type ApiEnvelope, type ApiError } from './apiClient';
+import apiClient, { type ApiEnvelope } from './apiClient';
+import type { User } from './usersService';
 
 const FARMER_INFO_ENDPOINT = '/farmer-information';
 
@@ -69,14 +70,16 @@ export type FarmerProfileFields = Pick<
 >;
 
 /**
- * Update body. The API only reads the profile fields: full_name, phone and
- * email are not saved by PUT /farmer-information/me.
+ * Body of PUT /farmer-information/me: profile fields only. The account's
+ * full_name / phone go through updateUserInfo (PUT /users/me).
  */
-export type FarmerProfileUpdate = Partial<FarmerProfileFields> & {
+export type FarmerProfileUpdate = Partial<FarmerProfileFields>;
+
+/** Account fields a farmer may change themselves (email only by an admin). */
+export interface FarmerAccountUpdate {
   full_name?: string;
   phone?: string;
-  email?: string;
-};
+}
 
 export interface FarmerUserInfo {
   id: string;
@@ -159,18 +162,8 @@ export const getFarmerInformation = async (): Promise<ApiEnvelope<FarmerInformat
  * });
  */
 export const updateFarmerInformation = async (updateData: FarmerProfileUpdate): Promise<ApiEnvelope<FarmerProfile>> => {
-  try {
-    console.log('Sending update data:', updateData);
-    const response = await apiClient.put<ApiEnvelope<FarmerProfile>>(`${FARMER_INFO_ENDPOINT}/me`, updateData);
-    console.log('Update response:', response);
-    return response.data;
-  } catch (error) {
-    const err = error as ApiError;
-    console.error('Update farmer information error:', err);
-    console.error('Error response:', err.response?.data);
-    console.error('Error status:', err.response?.status);
-    throw error;
-  }
+  const response = await apiClient.put<ApiEnvelope<FarmerProfile>>(`${FARMER_INFO_ENDPOINT}/me`, updateData);
+  return response.data;
 };
 
 /**
@@ -234,7 +227,8 @@ export const updateSpecificFields = async (fields: FarmerProfileUpdate) => {
 };
 
 /**
- * Update user basic information only
+ * Update the farmer's account name / phone (PUT /users/me; the farmer-information
+ * endpoint does not store them). Email can only be changed by an admin.
  *
  * @example
  * const updated = await updateUserInfo({
@@ -242,13 +236,14 @@ export const updateSpecificFields = async (fields: FarmerProfileUpdate) => {
  *   phone: "+250788123456"
  * });
  */
-export const updateUserInfo = async (userData: { full_name?: string; phone?: string; email?: string }) => {
-  const validFields: FarmerProfileUpdate = {};
-  if (userData.full_name) validFields.full_name = userData.full_name;
-  if (userData.phone) validFields.phone = userData.phone;
-  if (userData.email) validFields.email = userData.email;
+export const updateUserInfo = async (userData: FarmerAccountUpdate): Promise<ApiEnvelope<User>> => {
+  const validFields: FarmerAccountUpdate = {};
+  if (userData.full_name?.trim()) validFields.full_name = userData.full_name.trim();
+  if (userData.phone?.trim()) validFields.phone = userData.phone.trim();
+  if (Object.keys(validFields).length === 0) throw new Error('Nothing to update');
 
-  return updateFarmerInformation(validFields);
+  const response = await apiClient.put<ApiEnvelope<User>>('/users/me', validFields);
+  return response.data;
 };
 
 /**
@@ -399,7 +394,6 @@ export const updateFarmerProfileById = async (id: string, updateData: Partial<Fa
     return response.data;
   } catch (error) {
     console.error('Update farmer profile by id error:', error);
-    console.error('Error response:', (error as ApiError).response?.data);
     throw error;
   }
 };
@@ -433,7 +427,6 @@ export const verifyFarmerProfile = async (
     return response.data;
   } catch (error) {
     console.error('Verify farmer profile error:', error);
-    console.error('Error response:', (error as ApiError).response?.data);
     throw error;
   }
 };
@@ -452,7 +445,9 @@ export const verifyFarmerProfile = async (
 export const hasFarmerProfile = async (): Promise<boolean> => {
   try {
     const response = await getFarmerInformation();
-    return response.data.farmer_profile !== null;
+    // farmer_profile is never null: without a FarmerProfile row the API sends
+    // the legacy JSON profile ({}). Only a real row has an id.
+    return Boolean(response.data?.farmer_profile?.id);
   } catch (error) {
     console.error('Check farmer profile error:', error);
     return false;
@@ -479,7 +474,7 @@ export const getFarmerProfileField = async <K extends keyof FarmerProfile>(field
 };
 
 export interface FarmerInfoBatchUpdate {
-  userInfo?: { full_name?: string; phone?: string; email?: string };
+  userInfo?: FarmerAccountUpdate;
   personalInfo?: Partial<FarmerProfileFields>;
   personalLocation?: Partial<FarmerProfileFields>;
   farmInfo?: Partial<FarmerProfileFields>;
@@ -498,9 +493,10 @@ export interface FarmerInfoBatchUpdate {
  *   assistance: ["irrigation", "fertilizers"]
  * });
  */
-export const batchUpdateFarmerInfo = async (updates: FarmerInfoBatchUpdate) => {
+export const batchUpdateFarmerInfo = async (
+  updates: FarmerInfoBatchUpdate
+): Promise<{ user?: User; profile?: FarmerProfile }> => {
   const allUpdates: FarmerProfileUpdate = {
-    ...updates.userInfo,
     ...updates.personalInfo,
     ...updates.personalLocation,
     ...updates.farmInfo,
@@ -515,7 +511,14 @@ export const batchUpdateFarmerInfo = async (updates: FarmerInfoBatchUpdate) => {
     allUpdates.image = updates.image;
   }
 
-  return updateFarmerInformation(allUpdates);
+  const result: { user?: User; profile?: FarmerProfile } = {};
+  if (updates.userInfo && (updates.userInfo.full_name?.trim() || updates.userInfo.phone?.trim())) {
+    result.user = (await updateUserInfo(updates.userInfo)).data;
+  }
+  if (Object.keys(allUpdates).length > 0) {
+    result.profile = (await updateFarmerInformation(allUpdates)).data;
+  }
+  return result;
 };
 
 // Export all functions as default object

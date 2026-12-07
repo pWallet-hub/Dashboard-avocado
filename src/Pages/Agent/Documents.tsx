@@ -5,7 +5,7 @@ import {
   type DocumentRecord, type DocumentStatus, type DocumentType,
 } from '../../services/documentsService';
 import type { ApiError } from '../../services/apiClient';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Tabs, type TabItem, type Tone,
 } from '../../components/Ui/kit';
@@ -164,9 +164,10 @@ export default function Documents() {
     let file = signing.file;
     if (signing.mode === 'draw') {
       if (!signing.hasInk) return toast.error('Please draw your signature first');
-      const blob = await new Promise<Blob | null>((resolve) => padRef.current?.toBlob(resolve, 'image/png'));
-      // toBlob only yields null for an empty (0×0) canvas; the pad always has a size here.
-      file = new File([blob as Blob], 'signature.png', { type: 'image/png' });
+      const pad = padRef.current;
+      const blob = pad ? await new Promise<Blob | null>((resolve) => pad.toBlob(resolve, 'image/png')) : null;
+      if (!blob) return toast.error('Could not read the drawn signature. Please try again or upload an image.');
+      file = new File([blob], 'signature.png', { type: 'image/png' });
     } else {
       const problem = checkFile(file, true);
       if (problem) return toast.error(problem);

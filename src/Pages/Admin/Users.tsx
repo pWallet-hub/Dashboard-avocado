@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { errorMessage as errMsg } from '../../utils/errorMessage';
 import {
   useCallback, useEffect, useState, type Dispatch, type FormEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type SetStateAction,
 } from 'react';
@@ -15,8 +16,8 @@ import {
 } from '../../services/farmer-information';
 import type { ApiEnvelope } from '../../services/apiClient';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
   type Tone,
@@ -47,13 +48,16 @@ const emptyFarmer = (): GrowerForm => ({
   farm_age: '', planted: '', avocado_type: '', mixed_percentage: '', farm_size: '', tree_count: '', upi_number: '', assistance: [],
 });
 
-/** Error shape this page reads: an ApiError whose envelope may carry express-validator style errors. */
-type ErrorLike = { message?: string; response?: { data?: { errors?: Array<{ msg?: string }>; message?: string } } } | null | undefined;
-const errMsg = (e: unknown, fallback: string): string => {
-  const err = e as ErrorLike;
-  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
-};
 const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleDateString() : '—');
+/** Assistance as a string list; legacy profiles may store it as a JSON string or comma list. */
+const toStringList = (v: unknown): string[] => {
+  let list: unknown = v;
+  if (typeof v === 'string') {
+    try { list = JSON.parse(v); } catch { list = v.split(','); }
+  }
+  if (typeof list === 'string') list = [list];
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean) : [];
+};
 const verificationTone: Record<string, Tone> = { verified: 'brand', rejected: 'rose', pending: 'amber' };
 
 /** Convert form strings into the typed payload the API expects; drop blanks. */
@@ -281,7 +285,7 @@ export default function Users() {
     const next: GrowerForm = { ...emptyFarmer(), full_name: row.user_info?.full_name || '', phone: row.user_info?.phone || '', email: row.user_info?.email || '' };
     PROFILE_FIELDS.forEach((k) => {
       if (p[k] !== null && p[k] !== undefined) {
-        if (k === 'assistance') next.assistance = p.assistance as string[];
+        if (k === 'assistance') next.assistance = toStringList(p.assistance);
         else next[k] = String(p[k]);
       }
     });
@@ -398,7 +402,7 @@ export default function Users() {
         Gender: f.gender, Age: f.age, 'National ID': f.id_number, Province: f.province, District: f.district, Sector: f.sector,
         Cell: f.cell, Village: f.village, 'Farm province': f.farm_province, 'Farm district': f.farm_district, 'Farm sector': f.farm_sector,
         'Farm size (ha)': f.farm_size, Trees: f.tree_count, Planted: f.planted, Varieties: f.avocado_type, UPI: f.upi_number,
-        Assistance: Array.isArray(f.assistance) ? f.assistance.join(', ') : '', Registered: fmtDate(u.created_at),
+        Assistance: toStringList(f.assistance).join(', '), Registered: fmtDate(u.created_at),
       }));
       const ws = XLSX.utils.json_to_sheet(sheet);
       const wb = XLSX.utils.book_new();
@@ -573,7 +577,7 @@ export default function Users() {
                 <Detail label="Year planted" value={dp.planted} />
                 <Detail label="Varieties" value={dp.avocado_type} />
                 <Detail label="Mixed crop %" value={dp.mixed_percentage} />
-                <Detail label="Assistance" value={Array.isArray(dp.assistance) && dp.assistance.length ? dp.assistance.join(', ') : null} />
+                <Detail label="Assistance" value={toStringList(dp.assistance).join(', ') || null} />
                 <Detail label="Registered" value={fmtDate(du.created_at)} />
               </dl>
             </div>

@@ -132,9 +132,14 @@ export async function removeCartItem(productId: string): Promise<null> {
   }
 }
 
+/** POST /cart/checkout answers 201 with { order } (the new Order with its items). */
+export interface CheckoutResult {
+  order: Order;
+}
+
 // Checkout — converts the current cart into an Order.
 // `details` may carry shipping_address, payment_method and customer_id.
-export async function checkout(notes?: string, details: CheckoutDetails = {}): Promise<{ order: Order }> {
+export async function checkout(notes?: string, details: CheckoutDetails = {}): Promise<CheckoutResult> {
   try {
     const payload: CheckoutDetails & { notes?: string } = {};
     if (notes) payload.notes = notes;
@@ -145,7 +150,7 @@ export async function checkout(notes?: string, details: CheckoutDetails = {}): P
     if (details.farmer_id) payload.farmer_id = details.farmer_id;
 
     const response = await apiClient.post('/cart/checkout', payload);
-    return extractData<{ order: Order }>(response);
+    return extractData<CheckoutResult>(response);
   } catch (error) {
     throw new Error(failMessage(error, 'Failed to checkout cart'));
   }

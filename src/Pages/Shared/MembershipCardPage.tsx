@@ -6,8 +6,8 @@ import {
   getMyCard, getMyAgentCard, getFarmerCard, renewMembership, MEMBERSHIP_STATUS, type MembershipCard as Card_,
 } from '../../services/membershipService';
 import { regenerateQRToken } from '../../services/profileAccessService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import { Page, PageHeader, Card, Badge, Button, Spinner, ErrorState, type Tone } from '../../components/Ui/kit';
 
 type CardRole = 'farmer' | 'agent-self' | 'admin' | 'agent';

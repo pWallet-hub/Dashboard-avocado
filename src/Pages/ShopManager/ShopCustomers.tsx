@@ -4,8 +4,8 @@ import {
   listCustomersPage, createCustomer, updateCustomer, getCustomerOrders, getCustomerStatistics,
   type Customer, type CustomerInput, type CustomerOrder, type CustomerStatistics,
 } from '../../services/marketStorageService';
-import { useToast } from '../../components/Ui/Toast';
-import { useConfirm } from '../../components/Ui/ConfirmDialog';
+import { useToast } from '../../components/Ui/useToast';
+import { useConfirm } from '../../components/Ui/useConfirm';
 import {
   Page, PageHeader, Card, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog,
   Pagination, Badge, StatGrid, StatCard,
@@ -152,7 +152,7 @@ const ShopCustomers = () => {
     setDetail({ customer, loading: true });
     try {
       const [stats, orders] = await Promise.all([getCustomerStatistics(customer.id), getCustomerOrders(customer.id)]);
-      setDetail({ customer, stats, orders: Array.isArray(orders) ? (orders as CustomerOrderRow[]) : [], loading: false });
+      setDetail({ customer, stats, orders: Array.isArray(orders) ? orders : [], loading: false });
     } catch (err) {
       setDetail({ customer, loading: false, error: errMsg(err, 'Could not load customer details') });
     }

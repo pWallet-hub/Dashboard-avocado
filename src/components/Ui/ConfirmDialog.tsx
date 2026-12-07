@@ -1,22 +1,10 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
-
-export interface ConfirmOptions {
-  title?: ReactNode;
-  confirmLabel?: ReactNode;
-  cancelLabel?: ReactNode;
-  /** Red confirm button unless false. */
-  danger?: boolean;
-}
-
-/** Ask a yes/no question; resolves true when confirmed. */
-export type ConfirmFn = (message: ReactNode, options?: ConfirmOptions) => Promise<boolean>;
+import { useCallback, useState, type ReactNode } from 'react';
+import { ConfirmContext, type ConfirmFn, type ConfirmOptions } from './useConfirm';
 
 interface OpenDialog extends ConfirmOptions {
   message: ReactNode;
   resolve: (result: boolean) => void;
 }
-
-const ConfirmContext = createContext<ConfirmFn | null>(null);
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
@@ -65,10 +53,4 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       )}
     </ConfirmContext.Provider>
   );
-}
-
-export function useConfirm(): ConfirmFn {
-  const ctx = useContext(ConfirmContext);
-  if (!ctx) throw new Error('useConfirm must be used within a ConfirmProvider');
-  return ctx;
 }

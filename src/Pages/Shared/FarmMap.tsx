@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Map as MapIcon, MapPinned, Trees, BadgeCheck, MapPinOff, Phone, X, LandPlot, RefreshCw } from 'lucide-react';
-import FarmMapView, { STATUS_COLORS } from '../../components/Map/FarmMapView';
+import FarmMapView from '../../components/Map/FarmMapView';
+import { STATUS_COLORS } from '../../components/Map/mapUtils';
 import LandEditor from '../../components/Map/LandEditor';
 import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState } from '../../components/Ui/kit';
-import { useToast } from '../../components/Ui/Toast';
+import { useToast } from '../../components/Ui/useToast';
 import { getFarmMap, formatArea, type FarmMap as FarmMapData, type FarmMapProperties } from '../../services/landService';
 import type { FarmStatus } from '../../services/farmsService';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';

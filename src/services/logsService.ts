@@ -37,8 +37,11 @@ export interface LogFilters {
   page?: number;
   limit?: number;
   level?: string;
+  /** timestamp range (inclusive), ISO date or date-time */
   start_date?: string;
   end_date?: string;
+  /** case-insensitive match on the message */
+  search?: string;
 }
 
 const errorMessage = (error: unknown, fallback: string): string => {
@@ -47,8 +50,8 @@ const errorMessage = (error: unknown, fallback: string): string => {
 };
 
 // Paginated system logs (admin).
-// Backend returns data: { logs, pagination: { total, page, pages } } and only
-// filters by level (start/end dates are honoured by /logs/export only).
+// Backend returns data: { logs, pagination: { total, page, pages } } and filters
+// by level, start_date/end_date and search (message text).
 // Returns { data, pagination: { page, totalPages, total } }.
 export async function listLogs(options: LogFilters = {}): Promise<LogList> {
   try {
@@ -56,6 +59,9 @@ export async function listLogs(options: LogFilters = {}): Promise<LogList> {
     if (options.page) params.page = options.page;
     if (options.limit) params.limit = options.limit;
     if (options.level) params.level = options.level;
+    if (options.start_date) params.start_date = options.start_date;
+    if (options.end_date) params.end_date = options.end_date;
+    if (options.search?.trim()) params.search = options.search.trim();
 
     const response = await apiClient.get('/logs', { params });
     const raw = extractData<LogsBody | LogEntry[] | null>(response) || {};

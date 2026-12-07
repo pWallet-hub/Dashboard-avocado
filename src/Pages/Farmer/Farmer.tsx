@@ -4,7 +4,7 @@ import {
   Home, ClipboardList, Trees, LineChart, PackageCheck, CalendarCheck, Bug, MapPin, ShoppingBag, GraduationCap,
   CloudSun, Bell, ArrowRight, TrendingUp, TrendingDown, Sparkles, Compass, Phone, UserCheck, Lightbulb, IdCard,
 } from 'lucide-react';
-import { getFarmerInformation, type FarmerInformation, type FarmerProfile, type FarmerUserInfo } from '../../services/farmer-information';
+import { getFarmerInformation, type FarmerProfile, type FarmerUserInfo } from '../../services/farmer-information';
 import { listServiceRequestsForFarmerPage, type ServiceRequest, type ServiceStatus } from '../../services/serviceRequestsService';
 import { getPriceSummary, PRICE_TYPES, labelFor, type PriceSummaryRow } from '../../services/marketPricesService';
 import { getHarvestLotSummary, type HarvestLotSummary } from '../../services/harvestLotsService';
@@ -13,7 +13,7 @@ import { listOpportunities, getOpportunityInsights, opportunityTypeLabel, type O
 import { getNearby, facilityTypeLabel, type Nearby, type NearbyFacility } from '../../services/facilitiesService';
 import ProfileCompletion from '../../components/Profile/ProfileCompletion';
 import { Page, PageHeader, Card, StatGrid, StatCard, Badge, EmptyState, Spinner } from '../../components/Ui/kit';
-import { serviceTypeLabel, requestStatusMeta, formatDate, currentUser, rwf } from './farmerShared';
+import { serviceTypeLabel, requestStatusMeta, formatDate, currentUser, rwf, farmerInfoBody } from './farmerShared';
 
 const QUICK_ACTIONS = [
   { to: '/dashboard/farmer/HarvestingDay', icon: CalendarCheck, label: 'Book a harvest' },
@@ -86,8 +86,7 @@ export default function Farmer() {
     ]);
     const ok = <T,>(r: PromiseSettledResult<T>): T | undefined => (r.status === 'fulfilled' ? r.value : undefined);
     const infoData = ok(info);
-    // Older API versions sent the record without the envelope.
-    const infoBody = (infoData?.data || infoData) as Partial<FarmerInformation> | undefined;
+    const infoBody = farmerInfoBody(infoData);
     setState({
       loading: false,
       profile: infoBody?.farmer_profile,
