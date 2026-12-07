@@ -40,6 +40,8 @@ import {
   UserCog,
   Smartphone,
   MapPinOff,
+  Radio,
+  Cpu,
 } from 'lucide-react';
 
 /** Normalise 'shop_manager' / 'shop-manager' etc. to the hyphen form used in URLs. */
@@ -101,6 +103,13 @@ export const NAV_SECTIONS = {
       ],
     },
     {
+      label: 'Smart Farm',
+      links: [
+        { to: '/dashboard/admin/sensors', icon: Radio, text: 'Farm Sensors' },
+        { to: '/dashboard/admin/iot-hardware', icon: Cpu, text: 'IoT Hardware' },
+      ],
+    },
+    {
       label: 'Market & Sales',
       links: [
         { to: '/dashboard/admin/market-prices', icon: LineChart, text: 'Market Prices' },
@@ -146,6 +155,7 @@ export const NAV_SECTIONS = {
       links: [
         { to: '/dashboard/agent/farms', icon: Trees, text: 'Farms' },
         { to: '/dashboard/agent/farm-map', icon: MapPinned, text: 'Farm Map' },
+        { to: '/dashboard/agent/sensors', icon: Radio, text: 'Farm Sensors' },
         { to: '/dashboard/agent/land-issues', icon: MapPinOff, text: 'Land Data Issues' },
         { to: '/dashboard/agent/Visits', icon: CalendarClock, text: 'Farm Visits' },
         { to: '/dashboard/agent/HarvestingPlan', icon: Calendar, text: 'Schedule Harvesting Plan' },
@@ -184,6 +194,7 @@ export const NAV_SECTIONS = {
       label: 'My Farm',
       links: [
         { to: '/dashboard/farmer/my-farm', icon: LandPlot, text: 'My Farms' },
+        { to: '/dashboard/farmer/sensors', icon: Radio, text: 'Farm Sensors' },
         { to: '/dashboard/farmer/harvest-lots', icon: PackageCheck, text: 'My Harvest Lots' },
         { to: '/dashboard/farmer/nearby', icon: Compass, text: 'Near My Farm' },
         { to: '/dashboard/farmer/Weather', icon: Cloud, text: 'Weather' },

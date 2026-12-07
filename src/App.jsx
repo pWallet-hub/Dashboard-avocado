@@ -59,6 +59,8 @@ import TraceLot from './Pages/Trace/TraceLot';
 import FarmMap from './Pages/Shared/FarmMap';
 import Opportunities from './Pages/Shared/Opportunities';
 import Facilities from './Pages/Shared/Facilities';
+import FarmSensors from './Pages/Shared/FarmSensors';
+import IotHardware from './Pages/Admin/IotHardware';
 import Nearby from './Pages/Farmer/Nearby';
 import MembershipCardPage from './Pages/Shared/MembershipCardPage';
 import AllUsers from './Pages/Admin/AllUsers';
@@ -136,6 +138,8 @@ function App() {
                 <Route path="admin/harvest-lots" element={<RoleBasedRoute allowedRoles={['admin']}><HarvestLots role="admin"/></RoleBasedRoute>} />
                 <Route path="admin/opportunities" element={<RoleBasedRoute allowedRoles={['admin']}><Opportunities role="admin"/></RoleBasedRoute>} />
                 <Route path="admin/facilities" element={<RoleBasedRoute allowedRoles={['admin']}><Facilities role="admin"/></RoleBasedRoute>} />
+                <Route path="admin/sensors" element={<RoleBasedRoute allowedRoles={['admin']}><FarmSensors role="admin"/></RoleBasedRoute>} />
+                <Route path="admin/iot-hardware" element={<RoleBasedRoute allowedRoles={['admin']}><IotHardware/></RoleBasedRoute>} />
                 <Route path="admin/member-card/:userId" element={<RoleBasedRoute allowedRoles={['admin']}><MembershipCardPage role="admin"/></RoleBasedRoute>} />
                 
                 {/* Agent Routes */}
@@ -161,6 +165,7 @@ function App() {
                 <Route path="agent/harvest-lots" element={<RoleBasedRoute allowedRoles={['agent']}><HarvestLots role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/opportunities" element={<RoleBasedRoute allowedRoles={['agent']}><Opportunities role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/facilities" element={<RoleBasedRoute allowedRoles={['agent']}><Facilities role="agent"/></RoleBasedRoute>}/>
+                <Route path="agent/sensors" element={<RoleBasedRoute allowedRoles={['agent']}><FarmSensors role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/id-card" element={<RoleBasedRoute allowedRoles={['agent']}><MembershipCardPage role="agent-self"/></RoleBasedRoute>}/>
                 <Route path="agent/member-card/:userId" element={<RoleBasedRoute allowedRoles={['agent']}><MembershipCardPage role="agent"/></RoleBasedRoute>}/>
                 
@@ -184,6 +189,7 @@ function App() {
                 <Route path="farmer/cart" element={<RoleBasedRoute allowedRoles={['farmer']}><FarmerCart/></RoleBasedRoute>}/>
                 <Route path="farmer/market-prices" element={<RoleBasedRoute allowedRoles={['farmer']}><MarketPrices role="farmer"/></RoleBasedRoute>}/>
                 <Route path="farmer/my-farm" element={<RoleBasedRoute allowedRoles={['farmer']}><MyFarm/></RoleBasedRoute>}/>
+                <Route path="farmer/sensors" element={<RoleBasedRoute allowedRoles={['farmer']}><FarmSensors role="farmer"/></RoleBasedRoute>}/>
                 <Route path="farmer/harvest-lots" element={<RoleBasedRoute allowedRoles={['farmer']}><HarvestLots role="farmer"/></RoleBasedRoute>}/>
                 <Route path="farmer/opportunities" element={<RoleBasedRoute allowedRoles={['farmer']}><Opportunities role="farmer"/></RoleBasedRoute>}/>
                 <Route path="farmer/nearby" element={<RoleBasedRoute allowedRoles={['farmer']}><Nearby/></RoleBasedRoute>}/>
