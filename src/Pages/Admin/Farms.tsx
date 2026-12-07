@@ -1,30 +1,47 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import { Trees, MapPin, UserCheck, Plus, Pencil, Archive, RefreshCw, Layers, Sprout, CheckCircle2 } from 'lucide-react';
-import { listFarmsPage, getFarmsOverview, assignFarmAgent, createFarm, updateFarm, archiveFarm } from '../../services/farmsService';
-import { listUsersPage } from '../../services/usersService';
+import {
+  listFarmsPage, getFarmsOverview, assignFarmAgent, createFarm, updateFarm, archiveFarm,
+  type Farm, type FarmInput, type FarmStatus, type FarmsOverview, type Pagination as PageInfo,
+} from '../../services/farmsService';
+import { listUsersPage, type User } from '../../services/usersService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
+  type Tone,
 } from '../../components/Ui/kit';
 
 // Backend FarmStatus enum (dash-api prisma/schema.prisma)
-const STATUS_OPTIONS = ['preparing', 'planted', 'growing', 'producing', 'harvesting', 'dormant'];
-const STATUS_TONES = { preparing: 'slate', planted: 'blue', growing: 'brand', producing: 'brand', harvesting: 'amber', dormant: 'slate' };
-const LOCATION_KEYS = ['province', 'district', 'sector', 'cell', 'village'];
+const STATUS_OPTIONS: FarmStatus[] = ['preparing', 'planted', 'growing', 'producing', 'harvesting', 'dormant'];
+const STATUS_TONES: Record<FarmStatus, Tone> = { preparing: 'slate', planted: 'blue', growing: 'brand', producing: 'brand', harvesting: 'amber', dormant: 'slate' };
+const LOCATION_KEYS = ['province', 'district', 'sector', 'cell', 'village'] as const;
+type LocationKey = (typeof LOCATION_KEYS)[number];
 const PAGE_SIZE = 15;
 
-const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '—');
-const farmName = (f) => f?.farmName || f?.farm_name || 'Unnamed farm';
-const num = (n, digits = 0) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: digits });
+const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '—');
+const farmName = (f: { farmName?: string; farm_name?: string } | null | undefined) => f?.farmName || f?.farm_name || 'Unnamed farm';
+const num = (n: unknown, digits = 0) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: digits });
 
-const emptyForm = () => ({
+type FarmForm = Record<LocationKey, string> & {
+  farmer_id: string;
+  farm_name: string;
+  /** '' or the number typed (a number when loaded from a farm). */
+  farm_size: number | string;
+  tree_count: number | string;
+  varieties: string;
+  status: FarmStatus;
+  planting_date: string;
+  notes: string;
+};
+
+const emptyForm = (): FarmForm => ({
   farmer_id: '', farm_name: '', farm_size: '', tree_count: '', varieties: '', status: 'planted',
   planting_date: '', notes: '', province: '', district: '', sector: '', cell: '', village: '',
 });
 
-const formFromFarm = (f) => ({
+const formFromFarm = (f: Farm): FarmForm => ({
   farmer_id: f.farmer_id || '',
   farm_name: farmName(f),
   farm_size: f.farm_size ?? '',
@@ -33,29 +50,30 @@ const formFromFarm = (f) => ({
   status: f.status || 'planted',
   planting_date: f.planting_date ? String(f.planting_date).slice(0, 10) : '',
   notes: f.notes || '',
-  ...Object.fromEntries(LOCATION_KEYS.map((k) => [k, f.location?.[k] || ''])),
+  // location is a JSON column; its values are strings when present.
+  ...(Object.fromEntries(LOCATION_KEYS.map((k) => [k, f.location?.[k] || ''])) as Record<LocationKey, string>),
 });
 
 const AdminFarms = () => {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [farms, setFarms] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [farms, setFarms] = useState<Farm[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageInfo>>({});
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [overview, setOverview] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [overview, setOverview] = useState<FarmsOverview | null>(null);
 
-  const [agents, setAgents] = useState([]);
-  const [assignTarget, setAssignTarget] = useState(null);
+  const [agents, setAgents] = useState<User[]>([]);
+  const [assignTarget, setAssignTarget] = useState<Farm | null>(null);
   const [agentId, setAgentId] = useState('');
 
-  const [editing, setEditing] = useState(null); // null | 'new' | farm
-  const [form, setForm] = useState(emptyForm);
-  const [farmers, setFarmers] = useState([]);
+  const [editing, setEditing] = useState<'new' | Farm | null>(null);
+  const [form, setForm] = useState<FarmForm>(emptyForm);
+  const [farmers, setFarmers] = useState<User[]>([]);
   const [farmerSearch, setFarmerSearch] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -71,7 +89,7 @@ const AdminFarms = () => {
       setPagination(list.pagination);
       setOverview(ov);
     } catch (err) {
-      setError(err.message || 'Failed to load farms');
+      setError((err as Error).message || 'Failed to load farms');
     } finally {
       setLoading(false);
     }
@@ -103,7 +121,7 @@ const AdminFarms = () => {
     ? farms.filter((f) => farmName(f).toLowerCase().includes(term) || (f.farmerName || f.farmer?.full_name || '').toLowerCase().includes(term))
     : farms;
 
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k: keyof FarmForm, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   const openCreate = () => {
     setForm(emptyForm());
@@ -111,20 +129,22 @@ const AdminFarms = () => {
     setEditing('new');
   };
 
-  const openEdit = (farm) => {
+  const openEdit = (farm: Farm) => {
     setForm(formFromFarm(farm));
     setEditing(farm);
   };
 
-  const submitFarm = async (e) => {
+  const submitFarm = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The form is only rendered while editing is set.
+    if (!editing) return;
     if (editing === 'new' && !form.farmer_id) return toast.error('Select the farmer who owns this farm');
     if (!form.farm_name.trim()) return toast.error('Farm name is required');
     if (form.farm_size !== '' && Number(form.farm_size) < 0) return toast.error('Farm size cannot be negative');
     if (form.tree_count !== '' && (!Number.isInteger(Number(form.tree_count)) || Number(form.tree_count) < 0)) {
       return toast.error('Tree count must be a whole number');
     }
-    const payload = {
+    const payload: Omit<FarmInput, 'notes'> & { notes: string | null } = {
       farm_name: form.farm_name.trim(),
       status: form.status,
       notes: form.notes.trim() || null,
@@ -141,22 +161,23 @@ const AdminFarms = () => {
     setBusy(true);
     try {
       if (editing === 'new') {
-        await createFarm({ ...payload, farmer_id: form.farmer_id });
+        // FarmInput has no null notes, but the API stores null to clear them.
+        await createFarm({ ...payload, farmer_id: form.farmer_id } as FarmInput);
         toast.success('Farm registered');
       } else {
-        await updateFarm(editing.id, payload);
+        await updateFarm(editing.id, payload as FarmInput);
         toast.success('Farm updated');
       }
       setEditing(null);
       load();
     } catch (err) {
-      toast.error(err.message || 'Failed to save farm');
+      toast.error((err as Error).message || 'Failed to save farm');
     } finally {
       setBusy(false);
     }
   };
 
-  const doArchive = async (farm) => {
+  const doArchive = async (farm: Farm) => {
     const ok = await confirm(`Archive "${farmName(farm)}"? It stays in the records but is marked as archived.`, { confirmLabel: 'Archive' });
     if (!ok) return;
     try {
@@ -164,12 +185,14 @@ const AdminFarms = () => {
       toast.success('Farm archived');
       load();
     } catch (err) {
-      toast.error(err.message || 'Failed to archive farm');
+      toast.error((err as Error).message || 'Failed to archive farm');
     }
   };
 
-  const submitAssign = async (e) => {
+  const submitAssign = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The form is only rendered while assignTarget is set.
+    if (!assignTarget) return;
     if (!agentId) return toast.error('Select an agent');
     setBusy(true);
     try {
@@ -177,7 +200,7 @@ const AdminFarms = () => {
       toast.success('Agent assigned — an initial assessment visit was scheduled for next week');
       setAssignTarget(null);
     } catch (err) {
-      toast.error(err.message || 'Failed to assign agent');
+      toast.error((err as Error).message || 'Failed to assign agent');
     } finally {
       setBusy(false);
     }

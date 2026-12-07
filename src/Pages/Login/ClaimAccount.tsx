@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useState, type ChangeEvent, type FormEvent, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Smartphone, KeyRound } from 'lucide-react';
 import AuthShell, { authInput, authButton, AuthMessage } from '../../components/Layout/AuthShell';
-import apiClient from '../../services/apiClient';
+import apiClient, { type ApiError } from '../../services/apiClient';
 
 /** 0788…, 788…, +250 788… → +250788… (how farmer phones are stored). */
-export function toRwandaPhone(input) {
+export function toRwandaPhone(input: unknown): string | null {
   let d = String(input || '').replace(/\D/g, '');
   if (d.startsWith('00')) d = d.slice(2);
   if (d.length === 9 && d.startsWith('7')) return `+250${d}`;
@@ -15,8 +15,16 @@ export function toRwandaPhone(input) {
 }
 
 const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/;
-const apiError = (error, fallback) =>
-  error.response?.data?.errors?.[0]?.message || error.response?.data?.message || error.message || fallback;
+interface ErrorBody {
+  message?: string;
+  errors?: { message?: string }[];
+}
+
+const apiError = (error: unknown, fallback: string): string => {
+  const err = error as ApiError;
+  const body = err.response?.data as ErrorBody | undefined;
+  return body?.errors?.[0]?.message || body?.message || err.message || fallback;
+};
 
 /**
  * Account activation for farmers registered by an agent or imported from the
@@ -25,7 +33,7 @@ const apiError = (error, fallback) =>
  */
 export default function ClaimAccount() {
   const navigate = useNavigate();
-  const [step, setStep] = useState('phone');
+  const [step, setStep] = useState<'phone' | 'details' | 'done'>('phone');
   const [phone, setPhone] = useState('');
   const [form, setForm] = useState({ code: '', email: '', password: '', confirm: '' });
   const [message, setMessage] = useState('');
@@ -33,7 +41,7 @@ export default function ClaimAccount() {
   const [loading, setLoading] = useState(false);
   const normalized = toRwandaPhone(phone);
 
-  const sendCode = async (e) => {
+  const sendCode = async (e?: FormEvent<HTMLFormElement> | MouseEvent<HTMLButtonElement>) => {
     e?.preventDefault();
     setMessage('');
     setSuccess(false);
@@ -41,7 +49,7 @@ export default function ClaimAccount() {
     setLoading(true);
     try {
       const res = await apiClient.post('/auth/verify-phone/send-code', { phone: normalized });
-      const devCode = res.data?.data?.dev_code;
+      const devCode = (res.data as { data?: { dev_code?: string } } | undefined)?.data?.dev_code;
       setStep('details');
       setSuccess(true);
       setMessage(devCode ? `Test mode (no SMS provider): your code is ${devCode}` : 'We sent a 6-digit code by SMS. It expires in 10 minutes.');
@@ -53,7 +61,7 @@ export default function ClaimAccount() {
     }
   };
 
-  const activate = async (e) => {
+  const activate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setMessage('');
     setSuccess(false);
@@ -85,7 +93,7 @@ export default function ClaimAccount() {
     }
   };
 
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const set = (k: keyof typeof form) => (e: ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
 
   return (
     <AuthShell

@@ -13,24 +13,64 @@ import {
   commitSurveyImport,
   listImportBatches,
   downloadSurveyTemplate,
+  type BatchRowFilter,
+  type ImportBatchDetail,
+  type ImportBatchSummary,
+  type ImportCounts,
+  type ImportKind,
+  type ImportPreview,
+  type ImportResult,
+  type ImportRow,
+  type ImportSheet,
+  type ImportStarted,
+  type ImportStatus,
 } from '../../services/surveysService';
 
-const FILTERS = [
+/** dash-api also sends skipped_reason for sheets without a header row (not in the service type). */
+type SheetInfo = ImportSheet & { skipped_reason?: string };
+
+/** A fresh preview or a re-opened batch, with missing counters defaulted. */
+type PreviewState = ImportCounts & {
+  batch_id: string;
+  file_name: string;
+  kind: ImportKind;
+  sheets: SheetInfo[] | null;
+  columns: ImportPreview['columns'];
+  /** Only on a re-opened batch. */
+  status?: ImportStatus;
+  progress?: number;
+};
+
+/** A finished import; after a background run the result may be partial. */
+type ResultState = ImportResult & { status?: ImportStatus };
+
+interface SurveyImportProps {
+  role?: string;
+  onImported?: () => void;
+}
+
+const isStarted = (r: ImportResult | ImportStarted): r is ImportStarted => 'background' in r && r.background;
+
+const FILTERS: { value: BatchRowFilter; label: string }[] = [
   { value: 'all', label: 'All rows' },
   { value: 'errors', label: 'Errors' },
   { value: 'warnings', label: 'Warnings' },
   { value: 'duplicates', label: 'Merged / repeated' },
 ];
 
-const KIND_LABEL = { survey: 'Field survey', register: 'ASR member register' };
+const KIND_LABEL: Record<ImportKind, string> = { survey: 'Field survey', register: 'ASR member register' };
 const PAGE_SIZE = 25;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Defaults for counters a re-opened batch may not carry. */
-const withDefaults = (b) => ({
-  matched_existing: 0, new_farmers: 0, with_location: 0, with_upi: 0, without_phone: 0, duplicate_rows: 0,
-  columns: { recognized: [], unrecognized: [], missing_core: [] }, sheets: [], ...b, batch_id: b.batch_id || b.id,
-});
+const withDefaults = (raw: ImportPreview | ImportBatchDetail): PreviewState => {
+  const b: Partial<PreviewState> & { id?: string } = raw;
+  // Every field the page reads is either defaulted here or always sent by the API.
+  return {
+    matched_existing: 0, new_farmers: 0, with_location: 0, with_upi: 0, without_phone: 0, duplicate_rows: 0,
+    columns: { recognized: [], unrecognized: [], missing_core: [] }, sheets: [], ...b, batch_id: b.batch_id || b.id,
+  } as PreviewState;
+};
 
 /**
  * Bring farmers into the system from Excel — the field survey (one sheet per
@@ -38,22 +78,22 @@ const withDefaults = (b) => ({
  * 1) upload → 2) review the validated preview → 3) import (admin).
  * New farmers get an account they activate themselves with an SMS code.
  */
-export default function SurveyImport({ role, onImported }) {
+export default function SurveyImport({ role, onImported }: SurveyImportProps) {
   const toast = useToast();
   const confirm = useConfirm();
-  const inputRef = useRef(null);
-  const [file, setFile] = useState(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [preview, setPreview] = useState(null);
-  const [rows, setRows] = useState([]);
-  const [filter, setFilter] = useState('all');
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [rows, setRows] = useState<ImportRow[]>([]);
+  const [filter, setFilter] = useState<BatchRowFilter>('all');
   const [page, setPage] = useState(1);
   const [totalFiltered, setTotalFiltered] = useState(0);
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState({ create_accounts: true, update_profiles: true });
-  const [progress, setProgress] = useState(null); // { progress, total_rows } while importing
-  const [result, setResult] = useState(null);
-  const [history, setHistory] = useState([]);
+  const [progress, setProgress] = useState<{ progress: number; total_rows: number } | null>(null); // { progress, total_rows } while importing
+  const [result, setResult] = useState<ResultState | null>(null);
+  const [history, setHistory] = useState<ImportBatchSummary[]>([]);
   const isAdmin = role === 'admin';
   const activationPath = `/dashboard/${isAdmin ? 'admin' : 'agent'}/activation`;
 
@@ -69,10 +109,10 @@ export default function SurveyImport({ role, onImported }) {
         setRows(b.rows);
         setTotalFiltered(b.total_filtered);
       })
-      .catch((e) => toast.error(e.message));
+      .catch((e: Error) => toast.error(e.message));
   }, [preview, filter, page, toast]);
 
-  const choose = (f) => {
+  const choose = (f: File | null | undefined) => {
     if (!f) return;
     setFile(f);
     setPreview(null);
@@ -82,20 +122,21 @@ export default function SurveyImport({ role, onImported }) {
   const runPreview = async () => {
     setBusy(true);
     try {
-      const p = await previewSurveyImport(file);
+      // The "Check file" button only shows once a file is chosen.
+      const p = await previewSurveyImport(file as File);
       setPreview(withDefaults(p));
       setFilter(p.error_rows ? 'errors' : 'all');
       setPage(1);
       loadHistory();
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   /** Follow a background import until it finishes. */
-  const follow = useCallback(async (batchId) => {
+  const follow = useCallback(async (batchId: string) => {
     for (;;) {
       await sleep(2000);
       let s;
@@ -107,7 +148,8 @@ export default function SurveyImport({ role, onImported }) {
       setProgress({ progress: s.progress, total_rows: s.total_rows });
       if (s.status === 'committed' || s.status === 'failed') {
         setProgress(null);
-        setResult({ ...s.result, status: s.status });
+        // s.result is null when the import failed before writing one.
+        setResult({ ...s.result, status: s.status } as ResultState);
         if (s.status === 'failed') toast.error('The import stopped. You can resume it from "Previous imports".');
         else toast.success('Import finished');
         loadHistory();
@@ -118,6 +160,7 @@ export default function SurveyImport({ role, onImported }) {
   }, [toast, loadHistory, onImported]);
 
   const commit = async () => {
+    if (!preview) return;
     const ok = await confirm(
       `Import ${preview.valid_rows - preview.duplicate_rows} rows? ${options.create_accounts ? `About ${preview.new_farmers} new farmer accounts will be created — each farmer activates their own account with a code sent to their phone. ` : ''}${preview.error_rows} rows with errors are skipped.`,
       { confirmLabel: 'Import now' }
@@ -126,7 +169,7 @@ export default function SurveyImport({ role, onImported }) {
     setBusy(true);
     try {
       const r = await commitSurveyImport(preview.batch_id, options);
-      if (r.background) {
+      if (isStarted(r)) {
         setProgress({ progress: r.progress || 0, total_rows: r.total_rows });
         await follow(preview.batch_id);
       } else {
@@ -136,14 +179,14 @@ export default function SurveyImport({ role, onImported }) {
         onImported?.();
       }
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   /** Re-open a saved batch: review an agent's preview, resume or watch an import. */
-  const openBatch = async (b) => {
+  const openBatch = async (b: ImportBatchSummary) => {
     try {
       const full = await getImportBatch(b.id, { limit: 1 });
       setFile(null);
@@ -158,7 +201,7 @@ export default function SurveyImport({ role, onImported }) {
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     }
   };
 
@@ -173,7 +216,7 @@ export default function SurveyImport({ role, onImported }) {
 
   const pages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
   const importable = preview ? preview.valid_rows - (preview.duplicate_rows || 0) : 0;
-  const resumable = preview && preview.status === 'failed' && preview.progress < preview.total_rows;
+  const resumable = preview && preview.status === 'failed' && preview.progress !== undefined && preview.progress < preview.total_rows;
   const canCommit = preview && (preview.status === undefined || preview.status === 'previewed' || resumable);
 
   return (
@@ -182,7 +225,7 @@ export default function SurveyImport({ role, onImported }) {
       <Card
         title="1 · Upload the farmer spreadsheet"
         subtitle="The field survey (one sheet per district is fine) or the ASR member register (firstname, lastname, telephone, idnumber, UPI …). Every sheet is read. Up to 25,000 rows."
-        actions={<Button variant="secondary" icon={Download} onClick={() => downloadSurveyTemplate().catch((e) => toast.error(e.message))}>Survey template</Button>}
+        actions={<Button variant="secondary" icon={Download} onClick={() => downloadSurveyTemplate().catch((e: Error) => toast.error(e.message))}>Survey template</Button>}
       >
         <div
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -223,7 +266,7 @@ export default function SurveyImport({ role, onImported }) {
               <Badge tone="slate"><Landmark className="mr-1 h-3.5 w-3.5" />{preview.with_upi.toLocaleString()} with a valid UPI</Badge>
             </div>
 
-            {preview.sheets?.length > 1 && (
+            {preview.sheets && preview.sheets.length > 1 && (
               <div className="rounded-xl border border-slate-200 p-3 text-sm">
                 <p className="mb-2 font-medium text-slate-800">Sheets</p>
                 <div className="flex flex-wrap gap-2">

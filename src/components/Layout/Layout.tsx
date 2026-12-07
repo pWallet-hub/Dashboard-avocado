@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
-import TopBar from './TopBar';
+import TopBar, { type TopBarUser } from './TopBar';
 import { logout } from '../../services/authService';
 
 const COLLAPSE_KEY = 'sidebarCollapsed';
@@ -55,7 +55,7 @@ const Layout = () => {
     return <Navigate to="/" replace />;
   }
 
-  const user = { name: username || 'Guest', email: username, role };
+  const user: TopBarUser = { name: username || 'Guest', email: username, role };
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900">

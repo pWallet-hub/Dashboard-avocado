@@ -1,21 +1,44 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CalendarCheck, User, Users, Search, CheckCircle2, Trees, MapPin, ChevronDown, ChevronUp, Plus, UserPlus } from 'lucide-react';
-import { createHarvestRequest, lookupFarmerByPhone } from '../../services/serviceRequestsService';
-import { listMyFarms } from '../../services/farmsService';
+import {
+  createHarvestRequest, lookupFarmerByPhone,
+  type FarmerLookup, type HarvestRequestInput, type ServicePriority, type ServiceRequest,
+} from '../../services/serviceRequestsService';
+import type { ApiError } from '../../services/apiClient';
+import { listMyFarms, type FarmLocation, type MyFarm } from '../../services/farmsService';
 import { uploadMultiple } from '../../services/uploadService';
 import { useToast } from '../../components/Ui/Toast';
 import { Page, PageHeader, Card, Button, Field, inputClass, textareaClass, Spinner, Badge } from '../../components/Ui/kit';
-import LocationPicker from '../../components/Location/LocationPicker';
+import LocationPicker, { type LocationValue } from '../../components/Location/LocationPicker';
 import { PhotoPicker, RequestSubmitted } from './FarmerBits';
 import { isoDay, addDays, formatDate, errMsg, uploadPhotos } from './farmerShared';
 
 const EQUIPMENT = ['Harvest clippers', 'Picking poles', 'Plastic crates', 'Ladders', 'Picking bags'];
-const crewFor = (trees) => Math.max(2, Math.ceil((Number(trees) || 0) / 40));
-const place = (l) => [l?.sector, l?.district].filter(Boolean).join(', ');
+const crewFor = (trees: number | string) => Math.max(2, Math.ceil((Number(trees) || 0) / 40));
+const place = (l: { sector?: string | null; district?: string | null } | null | undefined) => [l?.sector, l?.district].filter(Boolean).join(', ');
+
+/** A farm to choose: one of mine (has `location`) or one found by phone (has sector/district). */
+type FarmTile = Pick<FarmerLookup['farms'][number], 'id' | 'farmName' | 'tree_count'> & {
+  location?: FarmLocation;
+  sector?: string | null;
+  district?: string | null;
+};
+
+type LookupState =
+  | { state: 'idle' }
+  | { state: 'loading' }
+  | { state: 'found'; farmer: FarmerLookup }
+  | { state: 'notfound'; message: string };
+
+interface FarmChoiceProps {
+  farm: FarmTile;
+  selected: boolean;
+  onSelect: () => void;
+}
 
 /** Selectable farm tile. */
-function FarmChoice({ farm, selected, onSelect }) {
+function FarmChoice({ farm, selected, onSelect }: FarmChoiceProps) {
   return (
     <button
       type="button"
@@ -45,15 +68,15 @@ function FarmChoice({ farm, selected, onSelect }) {
 export default function HarvestingDay() {
   const toast = useToast();
   const [params] = useSearchParams();
-  const [forWhom, setForWhom] = useState('me'); // 'me' | 'other'
-  const [farms, setFarms] = useState(null);
+  const [forWhom, setForWhom] = useState<'me' | 'other'>('me');
+  const [farms, setFarms] = useState<MyFarm[] | null>(null);
   const [farmId, setFarmId] = useState(params.get('farm') || '');
 
   // Another farmer
   const [phone, setPhone] = useState('');
-  const [lookup, setLookup] = useState({ state: 'idle' }); // idle | loading | found | notfound
+  const [lookup, setLookup] = useState<LookupState>({ state: 'idle' });
   const [otherFarmId, setOtherFarmId] = useState('');
-  const [other, setOther] = useState({ name: '', location: {} });
+  const [other, setOther] = useState<{ name: string; location: LocationValue }>({ name: '', location: {} });
 
   // When & how much
   const [from, setFrom] = useState('');
@@ -61,15 +84,15 @@ export default function HarvestingDay() {
   const [trees, setTrees] = useState('');
   const [workers, setWorkers] = useState('');
   const [more, setMore] = useState(false);
-  const [equipment, setEquipment] = useState([]);
-  const [priority, setPriority] = useState('medium');
+  const [equipment, setEquipment] = useState<string[]>([]);
+  const [priority, setPriority] = useState<ServicePriority>('medium');
   const [notes, setNotes] = useState('');
-  const [photos, setPhotos] = useState([]);
+  const [photos, setPhotos] = useState<File[]>([]);
 
-  const [errors, setErrors] = useState({});
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
-  const [submitted, setSubmitted] = useState(null);
+  const [submitted, setSubmitted] = useState<Partial<ServiceRequest> | null>(null);
 
   useEffect(() => {
     listMyFarms()
@@ -81,7 +104,7 @@ export default function HarvestingDay() {
       .catch(() => setFarms([]));
   }, []);
 
-  const chosenFarm = useMemo(() => {
+  const chosenFarm = useMemo((): FarmTile | null => {
     if (forWhom === 'me') return farms?.find((f) => f.id === farmId) || null;
     if (lookup.state === 'found') return lookup.farmer.farms.find((f) => f.id === otherFarmId) || null;
     return null;
@@ -102,20 +125,21 @@ export default function HarvestingDay() {
       setLookup({ state: 'found', farmer });
       setOtherFarmId(farmer.farms.length === 1 ? farmer.farms[0].id : '');
     } catch (e) {
-      if (e.status === 404) setLookup({ state: 'notfound', message: e.message });
+      const apiErr = e as ApiError;
+      if (apiErr.status === 404) setLookup({ state: 'notfound', message: apiErr.message });
       else {
         setLookup({ state: 'idle' });
-        toast.error(e.message);
+        toast.error(apiErr.message);
       }
     }
   };
 
   const validate = () => {
-    const e = {};
+    const e: Record<string, string> = {};
     if (!from) e.from = 'Choose the day the harvest can start';
     else if (from < isoDay(1)) e.from = 'Choose a day from tomorrow';
     if (to && from && to < from) e.to = 'Must be after the start date';
-    if (forWhom === 'me' && farms?.length > 1 && !farmId) e.farm = 'Choose which farm';
+    if (forWhom === 'me' && (farms?.length ?? 0) > 1 && !farmId) e.farm = 'Choose which farm';
     if (forWhom === 'other') {
       if (lookup.state === 'found' && lookup.farmer.farms.length > 1 && !otherFarmId) e.farm = 'Choose which farm';
       if (lookup.state === 'notfound') {
@@ -132,14 +156,14 @@ export default function HarvestingDay() {
     return Object.keys(e).length === 0;
   };
 
-  const submit = async (ev) => {
+  const submit = async (ev: FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     if (inFlight.current || !validate()) return;
     inFlight.current = true;
     setSaving(true);
     try {
       const harvestImages = await uploadPhotos(photos, uploadMultiple);
-      const payload = {
+      const payload: HarvestRequestInput = {
         harvestDateFrom: from,
         ...(to && { harvestDateTo: to }),
         ...(trees !== '' && { treesToHarvest: Number(trees) }),
@@ -179,7 +203,7 @@ export default function HarvestingDay() {
     setErrors({});
   };
 
-  const err = (k) => errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>;
+  const err = (k: string) => errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>;
   const whoName = forWhom === 'other' ? (lookup.state === 'found' ? lookup.farmer.full_name : other.name || 'the farmer') : null;
 
   if (submitted) {
@@ -207,10 +231,10 @@ export default function HarvestingDay() {
           {/* 1. Who */}
           <Card title="1. Who is the harvest for?">
             <div className="grid gap-3 sm:grid-cols-2">
-              {[
+              {([
                 { id: 'me', icon: User, title: 'My farm', text: 'One of my own farms' },
                 { id: 'other', icon: Users, title: 'Another farmer', text: 'A family member or neighbour' },
-              ].map(({ id, icon: Icon, title, text }) => (
+              ] as const).map(({ id, icon: Icon, title, text }) => (
                 <button
                   key={id}
                   type="button"
@@ -314,7 +338,7 @@ export default function HarvestingDay() {
               </Field>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-              {[['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7], ['In 2 weeks', 14]].map(([label, d]) => (
+              {([['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7], ['In 2 weeks', 14]] as const).map(([label, d]) => (
                 <button key={label} type="button" onClick={() => { setFrom(isoDay(d)); setErrors((x) => ({ ...x, from: undefined })); }}
                   className={`rounded-full px-3 py-1 text-xs ring-1 ring-inset ${from === isoDay(d) ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>
                   {label}
@@ -344,7 +368,7 @@ export default function HarvestingDay() {
                     {err('workers')}
                   </Field>
                   <Field label="How urgent?">
-                    <select className={inputClass} value={priority} onChange={(e) => setPriority(e.target.value)}>
+                    <select className={inputClass} value={priority} onChange={(e) => setPriority(e.target.value as ServicePriority)}>
                       <option value="low">Not urgent</option>
                       <option value="medium">Normal</option>
                       <option value="high">Soon</option>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Mail, Loader2 } from "lucide-react";
 import AuthShell, { authInput, authButton, AuthMessage } from '../../components/Layout/AuthShell';
@@ -25,7 +25,7 @@ function ForgotPassword() {
     return true;
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLoading(true);
     setMessage('');
@@ -40,8 +40,9 @@ function ForgotPassword() {
       setSuccess(true);
       setMessage('If an account exists for that email, a password reset link has been sent.');
     } catch (error) {
+      const err = error as Error;
       setSuccess(false);
-      setMessage(error.message || 'Failed to send reset link. Please try again.');
+      setMessage(err.message || 'Failed to send reset link. Please try again.');
     } finally {
       setLoading(false);
     }

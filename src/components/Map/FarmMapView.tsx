@@ -6,8 +6,14 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { RWANDA_CENTER, RWANDA_BOUNDS } from '../../utils/rwanda';
+import type { FarmStatus } from '../../services/farmsService';
+import type { FarmMapFeature, FarmMapProperties } from '../../services/landService';
 
-export const STATUS_COLORS = {
+/** A farm's GPS point ([lng, lat]). */
+type PointFeature = FarmMapFeature & { geometry: { type: 'Point'; coordinates: [number, number] } };
+const isPoint = (f: FarmMapFeature): f is PointFeature => f.geometry?.type === 'Point';
+
+export const STATUS_COLORS: Record<FarmStatus, string> = {
   producing: '#15803d',
   harvesting: '#16a34a',
   growing: '#2563eb',
@@ -16,9 +22,10 @@ export const STATUS_COLORS = {
   dormant: '#64748b',
 };
 
-const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escapeHtml = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 
-const dotIcon = (color, selected) =>
+const dotIcon = (color: string, selected: boolean) =>
   L.divIcon({
     className: '',
     html: `<span style="display:block;width:${selected ? 20 : 14}px;height:${selected ? 20 : 14}px;border-radius:9999px;background:${color};border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45)"></span>`,
@@ -48,7 +55,13 @@ export function BaseLayers() {
 }
 
 /** Clustered farm markers (leaflet.markercluster) driven by GeoJSON point features. */
-function ClusteredFarms({ points, selectedId, onSelect }) {
+interface ClusteredFarmsProps {
+  points: PointFeature[];
+  selectedId?: string | null;
+  onSelect?: (farm: FarmMapProperties) => void;
+}
+
+function ClusteredFarms({ points, selectedId, onSelect }: ClusteredFarmsProps) {
   const map = useMap();
   // Keep the latest callback without rebuilding every marker when it changes.
   const onSelectRef = useRef(onSelect);
@@ -81,21 +94,21 @@ function ClusteredFarms({ points, selectedId, onSelect }) {
 }
 
 /** Fit the map to the data once it loads (falls back to all of Rwanda). */
-function FitToData({ points, padding = 40 }) {
+function FitToData({ points, padding = 40 }: { points: PointFeature[]; padding?: number }) {
   const map = useMap();
   useEffect(() => {
     if (!points.length) {
       map.fitBounds(RWANDA_BOUNDS);
       return;
     }
-    const bounds = L.latLngBounds(points.map((f) => [f.geometry.coordinates[1], f.geometry.coordinates[0]]));
+    const bounds = L.latLngBounds(points.map((f): [number, number] => [f.geometry.coordinates[1], f.geometry.coordinates[0]]));
     map.fitBounds(bounds.pad(0.1), { padding: [padding, padding], maxZoom: 15 });
   }, [map, points, padding]);
   return null;
 }
 
 /** Pan to the selected farm. */
-function FlyTo({ target }) {
+function FlyTo({ target }: { target?: { lat: number; lng: number } | null }) {
   const map = useMap();
   useEffect(() => {
     if (target) map.flyTo([target.lat, target.lng], Math.max(map.getZoom(), 15), { duration: 0.6 });
@@ -107,11 +120,21 @@ function FlyTo({ target }) {
  * Farm map: clustered farm points coloured by status, optional parcel boundaries,
  * street/satellite base layers.
  */
-export default function FarmMapView({ collection, selectedId, onSelect, height = '70vh', flyTo }) {
+export interface FarmMapViewProps {
+  /** The farm map from getFarmMap (points, plus parcel polygons when boundaries were asked for). */
+  collection?: { features?: FarmMapFeature[] } | null;
+  selectedId?: string | null;
+  onSelect?: (farm: FarmMapProperties) => void;
+  height?: string | number;
+  /** Pan here when it changes. */
+  flyTo?: { lat: number; lng: number } | null;
+}
+
+export default function FarmMapView({ collection, selectedId, onSelect, height = '70vh', flyTo }: FarmMapViewProps) {
   const features = useMemo(() => collection?.features || [], [collection]);
-  const points = useMemo(() => features.filter((f) => f.geometry?.type === 'Point'), [features]);
+  const points = useMemo(() => features.filter(isPoint), [features]);
   const parcels = useMemo(
-    () => ({ type: 'FeatureCollection', features: features.filter((f) => f.geometry?.type === 'Polygon') }),
+    () => ({ type: 'FeatureCollection' as const, features: features.filter((f) => f.geometry?.type === 'Polygon') }),
     [features]
   );
 
@@ -125,10 +148,11 @@ export default function FarmMapView({ collection, selectedId, onSelect, height =
             key={parcels.features.map((f) => f.properties.id).join(',')}
             data={parcels}
             style={(f) => ({
-              color: f.properties.land_verified ? '#15803d' : '#d97706',
+              color: f?.properties.land_verified ? '#15803d' : '#d97706',
               weight: 2,
               fillOpacity: 0.15,
-              dashArray: f.properties.land_verified ? null : '4 4',
+              // undefined (was null): Leaflet draws a solid line for both.
+              dashArray: f?.properties.land_verified ? undefined : '4 4',
             })}
           />
         )}

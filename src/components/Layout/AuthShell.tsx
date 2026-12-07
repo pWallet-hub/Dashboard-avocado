@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Leaf, ShieldCheck, LineChart, Sprout } from 'lucide-react';
 import logo from '../../assets/image/LOGO_-_Avocado_Society_of_Rwanda.png';
 
@@ -8,7 +9,12 @@ export const authInput =
 export const authButton =
   'inline-flex w-full items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60';
 
-export const AuthMessage = ({ message, success }) =>
+export interface AuthMessageProps {
+  message?: ReactNode;
+  success?: boolean;
+}
+
+export const AuthMessage = ({ message, success }: AuthMessageProps) =>
   message ? (
     <div
       role={success ? 'status' : 'alert'}
@@ -24,7 +30,14 @@ const highlights = [
   { icon: ShieldCheck, text: 'Traceable, verified harvest lots for buyers' },
 ];
 
-const AuthShell = ({ title, subtitle, children, footer }) => (
+export interface AuthShellProps {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  children?: ReactNode;
+  footer?: ReactNode;
+}
+
+const AuthShell = ({ title, subtitle, children, footer }: AuthShellProps) => (
   <div className="flex min-h-screen bg-slate-50">
     {/* Brand panel */}
     <aside className="relative hidden w-[44%] overflow-hidden bg-brand-900 lg:flex lg:flex-col lg:justify-between lg:p-12">

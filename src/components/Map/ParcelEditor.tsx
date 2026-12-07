@@ -3,9 +3,22 @@ import { MapContainer, Marker, Polygon, Polyline, useMap, useMapEvents, ScaleCon
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapPin, PenLine, Undo2, Trash2, LocateFixed, Footprints, FileUp } from 'lucide-react';
-import { readBoundaryFile } from '../../services/landService';
+import { readBoundaryFile, type GeoJsonPolygon, type LatLngRing } from '../../services/landService';
 import { BaseLayers } from './FarmMapView';
 import { RWANDA_CENTER } from '../../utils/rwanda';
+
+export interface LatLngPoint {
+  lat: number;
+  lng: number;
+}
+
+/** What the editor edits: the farm's GPS point and its parcel ring ([lat, lng] corners, open). */
+export interface ParcelValue {
+  point?: LatLngPoint | null;
+  ring?: LatLngRing;
+}
+
+type EditorMode = 'point' | 'draw' | 'walk';
 
 const pinIcon = L.divIcon({
   className: '',
@@ -26,10 +39,11 @@ const cornerIcon = L.divIcon({
 export const MAX_CORNER_ACCURACY_M = 25;
 
 /** Geodesic area of a [lat,lng] ring in m² (same formula as the API). */
-export function areaSqm(latlngs) {
+// Takes plain number[][] too, so callers with untyped [lat, lng] arrays need no cast.
+export function areaSqm(latlngs: number[][]): number {
   if (latlngs.length < 3) return 0;
   const R = 6378137;
-  const rad = (d) => (d * Math.PI) / 180;
+  const rad = (d: number) => (d * Math.PI) / 180;
   let a = 0;
   for (let i = 0; i < latlngs.length; i++) {
     const [lat1, lng1] = latlngs[i];
@@ -42,7 +56,14 @@ export function areaSqm(latlngs) {
 /** Boundary corners only make sense at field level; at country zoom one click is kilometres off. */
 export const MIN_DRAW_ZOOM = 15;
 
-function ClickHandler({ mode, onPoint, onVertex, onZoom }) {
+interface ClickHandlerProps {
+  mode: EditorMode;
+  onPoint: (point: LatLngPoint) => void;
+  onVertex: (corner: [number, number]) => void;
+  onZoom: (zoom: number) => void;
+}
+
+function ClickHandler({ mode, onPoint, onVertex, onZoom }: ClickHandlerProps) {
   const map = useMapEvents({
     click(e) {
       const { lat, lng } = e.latlng;
@@ -63,7 +84,7 @@ function ClickHandler({ mode, onPoint, onVertex, onZoom }) {
   return null;
 }
 
-function Recenter({ point, ring }) {
+function Recenter({ point, ring }: { point: LatLngPoint | null; ring: LatLngRing }) {
   const map = useMap();
   useEffect(() => {
     if (ring.length >= 3) map.fitBounds(L.latLngBounds(ring), { padding: [30, 30], maxZoom: 18 });
@@ -78,15 +99,23 @@ function Recenter({ point, ring }) {
  * Edit a farm's GPS point and parcel boundary.
  * value: { point: {lat,lng}|null, ring: [[lat,lng],…] }  — onChange(next)
  */
-export default function ParcelEditor({ value, onChange, height = 420, disabled = false }) {
-  const [mode, setMode] = useState(value.ring?.length ? 'draw' : 'point');
+export interface ParcelEditorProps<V extends ParcelValue = ParcelValue> {
+  value: V;
+  /** Gets `value` with point and/or ring replaced (other keys are kept). */
+  onChange: (next: V) => void;
+  height?: number | string;
+  disabled?: boolean;
+}
+
+export default function ParcelEditor<V extends ParcelValue = ParcelValue>({ value, onChange, height = 420, disabled = false }: ParcelEditorProps<V>) {
+  const [mode, setMode] = useState<EditorMode>(value.ring?.length ? 'draw' : 'point');
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState('');
   const [zoom, setZoom] = useState(value.point ? 16 : 8);
   const [recenterKey, setRecenterKey] = useState(0);
   const [walkNote, setWalkNote] = useState('');
-  const fileRef = useRef(null);
-  const ring = value.ring || [];
+  const fileRef = useRef<HTMLInputElement>(null);
+  const ring: LatLngRing = value.ring || [];
   const point = value.point || null;
   const area = areaSqm(ring);
 
@@ -127,7 +156,7 @@ export default function ParcelEditor({ value, onChange, height = 420, disabled =
           setGeoError(`GPS is only accurate to ±${acc} m here. Wait a moment in the open (away from trees and roofs) and try again.`);
           return;
         }
-        const next = [...ring, [pos.coords.latitude, pos.coords.longitude]];
+        const next: LatLngRing = [...ring, [pos.coords.latitude, pos.coords.longitude]];
         onChange({ ...value, ring: next, point: value.point || { lat: pos.coords.latitude, lng: pos.coords.longitude } });
         setWalkNote(`Corner ${next.length} recorded (±${acc} m). Walk to the next corner of the field.`);
         setRecenterKey((k) => k + 1);
@@ -140,7 +169,7 @@ export default function ParcelEditor({ value, onChange, height = 420, disabled =
     );
   };
 
-  const importFile = async (file) => {
+  const importFile = async (file: File | undefined) => {
     if (!file) return;
     setGeoError('');
     try {
@@ -150,15 +179,15 @@ export default function ParcelEditor({ value, onChange, height = 420, disabled =
       setRecenterKey((k) => k + 1);
       setWalkNote(`Boundary loaded from ${file.name} (${pts.length} corners). Drag corners to adjust, then save.`);
     } catch (e) {
-      setGeoError(e.message);
+      setGeoError((e as Error).message);
     } finally {
       if (fileRef.current) fileRef.current.value = '';
     }
   };
 
-  const moveCorner = (i, latlng) => onChange({ ...value, ring: ring.map((v, j) => (j === i ? [latlng.lat, latlng.lng] : v)) });
+  const moveCorner = (i: number, latlng: L.LatLng) => onChange({ ...value, ring: ring.map((v, j): [number, number] => (j === i ? [latlng.lat, latlng.lng] : v)) });
 
-  const tool = (active) =>
+  const tool = (active: boolean) =>
     `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ring-1 ring-inset transition ${
       active ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
     }`;
@@ -230,7 +259,7 @@ export default function ParcelEditor({ value, onChange, height = 420, disabled =
           {ring.length >= 3 && <Polygon positions={ring} pathOptions={{ color: '#15803d', weight: 2, fillOpacity: 0.2 }} />}
           {ring.length === 2 && <Polyline positions={ring} pathOptions={{ color: '#15803d', weight: 2 }} />}
           {mode !== 'point' && !disabled && ring.map((v, i) => (
-            <Marker key={`${i}-${v[0]}-${v[1]}`} position={v} icon={cornerIcon} draggable eventHandlers={{ dragend: (e) => moveCorner(i, e.target.getLatLng()) }} />
+            <Marker key={`${i}-${v[0]}-${v[1]}`} position={v} icon={cornerIcon} draggable eventHandlers={{ dragend: (e) => moveCorner(i, (e.target as L.Marker).getLatLng()) }} />
           ))}
         </MapContainer>
       </div>
@@ -239,11 +268,11 @@ export default function ParcelEditor({ value, onChange, height = 420, disabled =
 }
 
 /** GeoJSON Polygon ([lng,lat], closed) ⇄ editor ring ([lat,lng], open). */
-export const ringToGeoJson = (ring) =>
+export const ringToGeoJson = (ring: number[][]): GeoJsonPolygon | null =>
   ring.length >= 3 ? { type: 'Polygon', coordinates: [[...ring.map(([lat, lng]) => [lng, lat]), [ring[0][1], ring[0][0]]]] } : null;
 
-export const geoJsonToRing = (polygon) => {
+export const geoJsonToRing = (polygon: { coordinates?: number[][][] } | null | undefined): LatLngRing => {
   const coords = polygon?.coordinates?.[0];
   if (!Array.isArray(coords) || coords.length < 4) return [];
-  return coords.slice(0, -1).map(([lng, lat]) => [lat, lng]);
+  return coords.slice(0, -1).map(([lng, lat]): [number, number] => [lat, lng]);
 };

@@ -4,21 +4,34 @@ import FarmMapView, { STATUS_COLORS } from '../../components/Map/FarmMapView';
 import LandEditor from '../../components/Map/LandEditor';
 import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState } from '../../components/Ui/kit';
 import { useToast } from '../../components/Ui/Toast';
-import { getFarmMap, formatArea } from '../../services/landService';
+import { getFarmMap, formatArea, type FarmMap as FarmMapData, type FarmMapProperties } from '../../services/landService';
+import type { FarmStatus } from '../../services/farmsService';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';
 
-const STATUSES = ['producing', 'harvesting', 'growing', 'planted', 'preparing', 'dormant'];
+const STATUSES: FarmStatus[] = ['producing', 'harvesting', 'growing', 'planted', 'preparing', 'dormant'];
 
 /**
  * Map of all farms (admin/agent): where farmers are, coloured by farm status,
  * with parcel boundaries, filters and an inline land/UPI editor.
  */
-export default function FarmMap({ role = 'admin' }) {
+interface FarmMapProps {
+  role?: string;
+}
+
+interface MapFilters {
+  province: string;
+  district: string;
+  variety: string;
+  status: string;
+  has_upi: string;
+}
+
+export default function FarmMap({ role = 'admin' }: FarmMapProps) {
   const toast = useToast();
-  const [filters, setFilters] = useState({ province: '', district: '', variety: '', status: '', has_upi: '' });
-  const [data, setData] = useState(null);
+  const [filters, setFilters] = useState<MapFilters>({ province: '', district: '', variety: '', status: '', has_upi: '' });
+  const [data, setData] = useState<FarmMapData | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState<FarmMapProperties | null>(null);
   const [editing, setEditing] = useState(false);
 
   const load = useCallback(async () => {
@@ -26,7 +39,7 @@ export default function FarmMap({ role = 'admin' }) {
     try {
       setData(await getFarmMap({ ...filters, boundaries: 'true' }));
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -36,7 +49,7 @@ export default function FarmMap({ role = 'admin' }) {
     load();
   }, [load]);
 
-  const setFilter = (k, v) => {
+  const setFilter = (k: keyof MapFilters, v: string) => {
     setSelected(null);
     setEditing(false);
     setFilters((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}) }));
@@ -101,7 +114,7 @@ export default function FarmMap({ role = 'admin' }) {
           <FarmMapView
             collection={data}
             selectedId={selected?.id}
-            onSelect={(p) => { setSelected(p); setEditing(false); }}
+            onSelect={(p: FarmMapProperties) => { setSelected(p); setEditing(false); }}
             height="68vh"
           />
           <div className="flex flex-wrap gap-3 text-xs text-slate-600">

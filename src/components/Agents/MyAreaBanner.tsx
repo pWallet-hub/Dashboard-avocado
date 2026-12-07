@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { MapPinned, AlertTriangle } from 'lucide-react';
-import { getAgentTerritory } from '../../services/agent-information';
+import { getAgentTerritory, type AgentTerritory } from '../../services/agent-information';
 import { describeArea } from '../../utils/rwandaLocations';
 
-const myId = () => {
+const myId = (): string | null => {
   try {
     return JSON.parse(localStorage.getItem('user') || 'null')?.id || localStorage.getItem('id');
   } catch {
@@ -13,7 +13,7 @@ const myId = () => {
 
 /** VBA: the area an admin assigned, which decides which farmers they see. */
 export default function MyAreaBanner() {
-  const [t, setT] = useState(null);
+  const [t, setT] = useState<AgentTerritory | null>(null);
   useEffect(() => {
     const id = myId();
     if (id) getAgentTerritory(id).then(setT).catch(() => setT(null));

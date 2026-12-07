@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import LocationPicker from '../../components/Location/LocationPicker';
-import { listMyFarms } from '../../services/farmsService';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import LocationPicker, { type LocationLevel } from '../../components/Location/LocationPicker';
+import { listMyFarms, type MyFarm } from '../../services/farmsService';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { MapPin } from 'lucide-react';
 import {
   createPropertyEvaluationRequest,
   updatePropertyEvaluationRequest,
   getPropertyEvaluationRequestById,
+  type PropertyEvaluationDetails,
+  type PropertyEvaluationInput,
+  type ServiceLocation,
+  type ServicePriority,
+  type ServiceRequest,
+  type ServiceStatus,
 } from '../../services/serviceRequestsService';
-import { getFarmerInformation } from '../../services/farmer-information';
+import { getFarmerInformation, type FarmerInformation } from '../../services/farmer-information';
 import { useToast } from '../../components/Ui/Toast';
 import { Page, PageHeader, Card, Button, Field, inputClass, textareaClass, Spinner, ErrorState, EmptyState } from '../../components/Ui/kit';
 import { RequestSubmitted } from './FarmerBits';
@@ -18,7 +24,35 @@ const SOIL_TYPES = ['Loam', 'Clay', 'Sandy', 'Volcanic', 'Silt', "Don't know"];
 const IRRIGATION = ['None (rain-fed)', 'Drip irrigation', 'Sprinkler', 'Furrow', 'Manual watering'];
 const WATER = ['River / stream nearby', 'Borehole / well', 'Piped water', 'Rainwater harvesting', 'No reliable water'];
 
-const emptyForm = {
+interface EvaluationForm {
+  irrigationSource: string;
+  irrigationTiming: string;
+  soilTesting: string;
+  visitStartDate: string;
+  visitEndDate: string;
+  certifiedValuationRequested: boolean;
+  evaluationPurpose: string;
+  /** Text from the input, or the number loaded from a request / profile. */
+  farmSize: string | number;
+  cropTypes: string;
+  currentIrrigationSystem: string;
+  soilType: string;
+  waterAccess: string;
+  priority: ServicePriority;
+  notes: string;
+  location: ServiceLocation;
+}
+
+/** property_details as this page saves it (a free JSON column). */
+interface PropertyDetailsView {
+  farm_size?: number | string | null;
+  crop_types?: string;
+  current_irrigation_system?: string;
+  soil_type?: string;
+  water_access?: string;
+}
+
+const emptyForm: EvaluationForm = {
   irrigationSource: '',
   irrigationTiming: '',
   soilTesting: '',
@@ -36,7 +70,7 @@ const emptyForm = {
   location: { province: '', district: '', sector: '', cell: '', village: '', farm_name: '' },
 };
 
-const toDay = (v) => (v ? String(v).slice(0, 10) : '');
+const toDay = (v: unknown) => (v ? String(v).slice(0, 10) : '');
 
 /** Book a property evaluation. `?edit=<requestId>` edits a pending request. */
 export default function PropertyEvaluation() {
@@ -46,13 +80,13 @@ export default function PropertyEvaluation() {
   const editId = params.get('edit');
 
   const [form, setForm] = useState(emptyForm);
-  const [original, setOriginal] = useState(null);
+  const [original, setOriginal] = useState<(EvaluationForm & { status?: ServiceStatus; request_number?: string }) | null>(null);
   const [loading, setLoading] = useState(Boolean(editId));
-  const [loadError, setLoadError] = useState(null);
-  const [errors, setErrors] = useState({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false); // guards against double submission
-  const [submitted, setSubmitted] = useState(null);
+  const [submitted, setSubmitted] = useState<Partial<ServiceRequest> | null>(null);
 
   const loadExisting = useCallback(async () => {
     if (!editId) return;
@@ -60,9 +94,10 @@ export default function PropertyEvaluation() {
     setLoadError(null);
     try {
       const r = await getPropertyEvaluationRequestById(editId);
-      const d = r?.pest_management_details || {};
-      const pd = d.property_details || {};
-      const next = {
+      // Property evaluations keep their details in pest_management_details.
+      const d: Partial<PropertyEvaluationDetails> = r?.pest_management_details || {};
+      const pd = (d.property_details || {}) as PropertyDetailsView;
+      const next: EvaluationForm = {
         ...emptyForm,
         irrigationSource: d.irrigation_source || '',
         irrigationTiming: d.irrigation_timing || '',
@@ -96,7 +131,8 @@ export default function PropertyEvaluation() {
     }
     getFarmerInformation()
       .then((res) => {
-        const fp = (res?.data || res)?.farmer_profile;
+        // Older API versions sent the record without the envelope.
+        const fp = ((res?.data || res) as Partial<FarmerInformation> | undefined)?.farmer_profile;
         const loc = farmLocationFromProfile(fp);
         setForm((f) => ({
           ...f,
@@ -107,11 +143,11 @@ export default function PropertyEvaluation() {
       .catch(() => {});
   }, [editId, loadExisting]);
 
-  const set = (k, v) => {
+  const set = <K extends keyof EvaluationForm>(k: K, v: EvaluationForm[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
     setErrors((e) => ({ ...e, [k]: undefined }));
   };
-  const setLoc = (k, v) => {
+  const setLoc = (k: LocationLevel | 'farm_name', v: string) => {
     setForm((f) => ({ ...f, location: { ...f.location, [k]: v } }));
     setErrors((e) => ({ ...e, province: undefined }));
   };
@@ -119,7 +155,7 @@ export default function PropertyEvaluation() {
   const datesChanged = !original || original.visitStartDate !== form.visitStartDate;
 
   const validate = () => {
-    const e = {};
+    const e: Record<string, string> = {};
     if (!form.irrigationSource) e.irrigationSource = 'Please answer this question';
     if (form.irrigationSource === 'Yes' && !form.irrigationTiming) e.irrigationTiming = 'Choose when you want to upgrade';
     if (!form.visitStartDate) e.visitStartDate = 'Choose the week for the visit';
@@ -131,13 +167,13 @@ export default function PropertyEvaluation() {
     return Object.keys(e).length === 0;
   };
 
-  const submit = async (ev) => {
+  const submit = async (ev: FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     if (inFlight.current) return;
     if (!validate()) return;
     inFlight.current = true;
     setSaving(true);
-    const payload = {
+    const payload: PropertyEvaluationInput = {
       ...form,
       irrigationTiming: form.irrigationSource === 'Yes' ? form.irrigationTiming : undefined,
       farmSize: form.farmSize === '' ? undefined : Number(form.farmSize),
@@ -166,7 +202,7 @@ export default function PropertyEvaluation() {
     }
   };
 
-  const err = (k) => errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>;
+  const err = (k: string) => errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>;
   const title = editId ? 'Edit Property Evaluation Request' : 'Book your Property Evaluation Day';
 
   if (editId && (loading || loadError || (original && original.status !== 'pending'))) {
@@ -302,7 +338,7 @@ export default function PropertyEvaluation() {
                     </select>
                   </Field>
                   <Field label="Priority">
-                    <select className={inputClass} value={form.priority} onChange={(e) => set('priority', e.target.value)}>
+                    <select className={inputClass} value={form.priority} onChange={(e) => set('priority', e.target.value as ServicePriority)}>
                       <option value="low">Low</option>
                       <option value="medium">Medium</option>
                       <option value="high">High</option>
@@ -346,8 +382,13 @@ export default function PropertyEvaluation() {
 }
 
 /** One-tap choice among the farmer's registered farms (fills name and location). */
-function FarmQuickPick({ current, onPick }) {
-  const [farms, setFarms] = useState([]);
+interface FarmQuickPickProps {
+  current?: string;
+  onPick: (farm: MyFarm) => void;
+}
+
+function FarmQuickPick({ current, onPick }: FarmQuickPickProps) {
+  const [farms, setFarms] = useState<MyFarm[]>([]);
   useEffect(() => {
     listMyFarms().then(setFarms).catch(() => setFarms([]));
   }, []);

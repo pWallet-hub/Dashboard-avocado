@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FileText, Download, Trash2, RefreshCw, AlertCircle, AlertTriangle, Info, CalendarDays } from 'lucide-react';
-import { listLogs, exportLogs, getLogStatistics, cleanupLogs } from '../../services/logsService';
+import { listLogs, exportLogs, getLogStatistics, cleanupLogs, type LogEntry, type LogList, type LogStatistics } from '../../services/logsService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
+  type Tone,
 } from '../../components/Ui/kit';
 
 const LEVELS = ['error', 'warn', 'info', 'http', 'debug'];
-const LEVEL_TONES = { error: 'rose', warn: 'amber', info: 'blue', http: 'slate', debug: 'slate' };
+const LEVEL_TONES: Record<string, Tone> = { error: 'rose', warn: 'amber', info: 'blue', http: 'slate', debug: 'slate' };
 const PAGE_SIZE = 25;
 
-const fmtTime = (t) => (t ? new Date(t).toLocaleString() : '—');
-const metaSummary = (meta) => {
+const fmtTime = (t: string | null | undefined) => (t ? new Date(t).toLocaleString() : '—');
+const metaSummary = (meta: LogEntry['meta'] | undefined) => {
   if (!meta || typeof meta !== 'object') return '';
   const parts = [meta.method, meta.url, meta.status, meta.duration, meta.role].filter((v) => v !== undefined && v !== null && v !== '');
   return parts.join(' · ');
@@ -22,15 +23,15 @@ const Logs = () => {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [logs, setLogs] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [pagination, setPagination] = useState<LogList['pagination']>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
   const [level, setLevel] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const [stats, setStats] = useState(null);
-  const [selected, setSelected] = useState(null);
+  const [stats, setStats] = useState<LogStatistics | null>(null);
+  const [selected, setSelected] = useState<LogEntry | null>(null);
 
   const [exportRange, setExportRange] = useState({ start_date: '', end_date: '' });
   const [exporting, setExporting] = useState(false);
@@ -45,7 +46,7 @@ const Logs = () => {
       setLogs(res.data);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err.message || 'Failed to load logs');
+      setError((err as Error).message || 'Failed to load logs');
     } finally {
       setLoading(false);
     }
@@ -55,7 +56,7 @@ const Logs = () => {
     try {
       setStats(await getLogStatistics());
     } catch (err) {
-      toast.error(err.message || 'Failed to load log statistics');
+      toast.error((err as Error).message || 'Failed to load log statistics');
     }
   }, [toast]);
 
@@ -95,7 +96,7 @@ const Logs = () => {
       URL.revokeObjectURL(url);
       toast.success('Logs exported');
     } catch (err) {
-      toast.error(err.message || 'Failed to export logs');
+      toast.error((err as Error).message || 'Failed to export logs');
     } finally {
       setExporting(false);
     }
@@ -119,13 +120,13 @@ const Logs = () => {
       setPage(1);
       refresh();
     } catch (err) {
-      toast.error(err.message || 'Failed to clean up logs');
+      toast.error((err as Error).message || 'Failed to clean up logs');
     } finally {
       setCleaning(false);
     }
   };
 
-  const n = (v) => (v === undefined || v === null ? '—' : Number(v).toLocaleString());
+  const n = (v: number | null | undefined) => (v === undefined || v === null ? '—' : Number(v).toLocaleString());
   const nothingStored = stats && Number(stats.total_count) === 0;
 
   return (

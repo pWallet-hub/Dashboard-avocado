@@ -32,7 +32,7 @@ export default function DashboardHeader() {
     },
   ];
 
-  const isActive = (route) => {
+  const isActive = (route: string) => {
     return location.pathname === route || location.pathname.startsWith(route);
   };
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ClipboardList, Eye, Play, CheckCircle2, XCircle, CalendarClock, RefreshCw, Inbox, Clock, ListChecks, Hand } from 'lucide-react';
 import {
   listServiceRequestsForAgentPage,
@@ -9,7 +9,14 @@ import {
   cancelServiceRequest,
   scheduleEvaluationVisit,
   rescheduleEvaluationVisit,
+  type CompletionInput,
+  type ListPagination,
+  type ServiceLocation,
+  type ServiceRequest,
+  type VisitDetails,
+  type VisitScheduleInput,
 } from '../../services/serviceRequestsService';
+import type { ApiError } from '../../services/apiClient';
 import { listFarmers } from '../../services/usersService';
 import { claimServiceRequest } from '../../services/serviceRequestsService';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
@@ -17,21 +24,65 @@ import { SERVICE_TYPES, typeLabel, STATUSES, statusMeta, PRIORITY_TONES, uiType,
 import { useToast } from '../../components/Ui/Toast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
-  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,
+  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem,
 } from '../../components/Ui/kit';
 
 // UI type key -> backend service_type value used by /service-requests/agent/:id?service_type=
-const BACKEND_TYPE = { property_evaluation: 'other' };
-const cap = (s) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') : '—');
+const BACKEND_TYPE: Record<string, string> = { property_evaluation: 'other' };
+const cap = (s: unknown) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') : '—');
 const myId = () => localStorage.getItem('id');
 
-const locationText = (loc) => {
+const locationText = (loc: ServiceLocation | null | undefined) => {
   if (!loc || typeof loc !== 'object') return '—';
   return [loc.farm_name, loc.sector, loc.district].filter(Boolean).join(', ') || loc.province || '—';
 };
 
 // Fields the backend accepts on each type's complete-* endpoint (dash-api serviceRequests.ts)
-const COMPLETE_FIELDS = {
+type ActionKind = 'start' | 'complete' | 'cancel' | 'visit';
+type HistoryTab = 'mine' | 'pool';
+
+/** Form values of the action dialog; which ones are used depends on the action and service type. */
+interface ActionValues {
+  start_notes?: string;
+  completion_notes?: string;
+  follow_up_required?: boolean;
+  actual_workers_used?: string;
+  actual_harvest_amount?: string;
+  harvest_quality_notes?: string;
+  actual_yield?: string;
+  treatment_outcome?: string;
+  treatment_applied?: string;
+  evaluation_report?: string;
+  follow_up_date?: string;
+  reason?: string;
+  reschedule?: boolean;
+  new_visit_date?: string;
+  new_visit_time?: string;
+  visit_date?: string;
+  visit_time?: string;
+  estimated_duration?: string;
+  preparation_notes?: string;
+  farmer_instructions?: string;
+}
+
+type CompleteFieldKey =
+  | 'actual_workers_used' | 'actual_harvest_amount' | 'harvest_quality_notes' | 'actual_yield'
+  | 'treatment_outcome' | 'treatment_applied' | 'evaluation_report' | 'follow_up_date';
+
+interface CompleteField {
+  key: CompleteFieldKey;
+  label: string;
+  type: 'number' | 'textarea' | 'date';
+  required?: boolean;
+}
+
+interface ActionState {
+  kind: ActionKind;
+  request: ServiceRequest;
+  values: ActionValues;
+}
+
+const COMPLETE_FIELDS: Record<string, CompleteField[]> = {
   harvest: [
     { key: 'actual_workers_used', label: 'Workers used', type: 'number' },
     { key: 'actual_harvest_amount', label: 'Harvested amount (kg)', type: 'number' },
@@ -47,7 +98,7 @@ const COMPLETE_FIELDS = {
 };
 
 // Actions an assigned agent may take (mirrors backend guards)
-const agentActions = (r, me) => {
+const agentActions = (r: ServiceRequest, me: string | null) => {
   const mine = r.agent_id && r.agent_id === me;
   const s = r.status;
   return {
@@ -59,16 +110,16 @@ const agentActions = (r, me) => {
 };
 
 // Flatten a details JSON object into [label, value] rows (primitives and primitive arrays only)
-const detailRows = (obj) =>
+const detailRows = (obj: object | null | undefined): [string, unknown][] =>
   obj && typeof obj === 'object'
-    ? Object.entries(obj).flatMap(([k, v]) => {
+    ? Object.entries(obj).flatMap(([k, v]): [string, unknown][] => {
         if (Array.isArray(v)) return v.length && v.every((x) => typeof x !== 'object') ? [[k, v.join(', ')]] : [];
         if (v === null || v === undefined || v === '' || typeof v === 'object') return [];
         return [[k, v]];
       })
     : [];
 
-const Item = ({ label, children }) => (
+const Item = ({ label, children }: { label: ReactNode; children?: ReactNode }) => (
   <div>
     <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
     <dd className="mt-0.5 break-words text-sm text-slate-900">{children || '—'}</dd>
@@ -79,24 +130,24 @@ export default function ServiceHistory() {
   const toast = useToast();
   const me = myId();
 
-  const [tab, setTab] = useState('mine');
+  const [tab, setTab] = useState<HistoryTab>('mine');
   const [type, setType] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [rows, setRows] = useState<ServiceRequest[]>([]);
+  const [pagination, setPagination] = useState<ListPagination>({ page: 1, totalPages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [counts, setCounts] = useState({});
-  const [farmerNames, setFarmerNames] = useState({});
+  const [error, setError] = useState<string | null>(null);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [farmerNames, setFarmerNames] = useState<Record<string, string>>({});
 
-  const [detail, setDetail] = useState(null); // { loading, request }
-  const [action, setAction] = useState(null); // { kind, request, values }
+  const [detail, setDetail] = useState<{ loading: boolean; request: ServiceRequest } | null>(null);
+  const [action, setAction] = useState<ActionState | null>(null);
   const [busy, setBusy] = useState(false);
 
   const confirmDialog = useConfirm();
-  const [claimingId, setClaimingId] = useState(null);
-  const claim = async (r) => {
+  const [claimingId, setClaimingId] = useState<string | null>(null);
+  const claim = async (r: ServiceRequest) => {
     const ok = await confirmDialog(`Take on ${r.request_number || 'this request'} for ${farmerName(r)}? It will be assigned to you and the farmer will be notified.`, { confirmLabel: 'Claim request', danger: false });
     if (!ok) return;
     setClaimingId(r.id);
@@ -105,7 +156,7 @@ export default function ServiceHistory() {
       toast.success('Request claimed — it is now in “Assigned to me”');
       load();
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as ApiError).message);
       load();
     } finally {
       setClaimingId(null);
@@ -117,7 +168,7 @@ export default function ServiceHistory() {
     setError(null);
     try {
       if (tab === 'mine') {
-        const res = await listServiceRequestsForAgentPage(me, {
+        const res = await listServiceRequestsForAgentPage(me as string, {
           page, limit: 15, status, service_type: type ? BACKEND_TYPE[type] || type : '',
         });
         setRows(res.data);
@@ -129,12 +180,12 @@ export default function ServiceHistory() {
         const open = lists
           .flatMap((l) => l.data)
           .filter((r) => !r.agent_id && !['completed', 'cancelled', 'rejected'].includes(r.status))
-          .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
         setRows(open);
         setPagination({ page: 1, totalPages: 1, total: open.length });
       }
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
     } finally {
       setLoading(false);
     }
@@ -143,9 +194,9 @@ export default function ServiceHistory() {
   const loadCounts = useCallback(async () => {
     try {
       const entries = await Promise.all(
-        ['assigned', 'approved', 'in_progress', 'completed'].map(async (s) => [
+        ['assigned', 'approved', 'in_progress', 'completed'].map(async (s): Promise<[string, number]> => [
           s,
-          (await listServiceRequestsForAgentPage(me, { status: s, limit: 1 })).pagination.total || 0,
+          (await listServiceRequestsForAgentPage(me as string, { status: s, limit: 1 })).pagination.total || 0,
         ])
       );
       setCounts(Object.fromEntries(entries));
@@ -163,33 +214,34 @@ export default function ServiceHistory() {
   }, []);
 
   const refresh = () => { load(); loadCounts(); };
-  const farmerName = (r) => r.farmer?.full_name || farmerNames[r.farmer_id] || r.farmer_info?.name || '—';
+  const farmerName = (r: ServiceRequest) => r.farmer?.full_name || farmerNames[r.farmer_id] || r.farmer_info?.name || '—';
 
-  const openDetail = async (r) => {
+  const openDetail = async (r: ServiceRequest) => {
     setDetail({ loading: true, request: r });
     try {
       setDetail({ loading: false, request: await getServiceRequest(r.id) });
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
       setDetail(null);
     }
   };
 
-  const openAction = (kind, request) => {
-    let values = {};
+  const openAction = (kind: ActionKind, request: ServiceRequest) => {
+    let values: ActionValues = {};
     if (kind === 'complete') values = { completion_notes: '', follow_up_required: false };
     if (kind === 'visit') {
-      const v = request.visit_details || {};
+      const v: Partial<VisitDetails> = request.visit_details || {};
       values = v.visit_date
         ? { reschedule: true, new_visit_date: '', new_visit_time: v.visit_time || '09:00', reason: '' }
         : { visit_date: '', visit_time: '09:00', estimated_duration: '', preparation_notes: '', farmer_instructions: '' };
     }
     setAction({ kind, request, values });
   };
-  const setVal = (k, v) => setAction((a) => ({ ...a, values: { ...a.values, [k]: v } }));
+  const setVal = <K extends keyof ActionValues>(k: K, v: ActionValues[K]) => setAction((a) => a && ({ ...a, values: { ...a.values, [k]: v } }));
 
-  const submitAction = async (e) => {
+  const submitAction = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!action) return;
     const { kind, request, values } = action;
     const t = uiType(request.service_type);
     setBusy(true);
@@ -198,7 +250,7 @@ export default function ServiceHistory() {
         await startServiceRequest(request.id, values.start_notes ? { start_notes: values.start_notes.trim() } : {});
         toast.success('Request started');
       } else if (kind === 'complete') {
-        const body = {};
+        const body: CompletionInput = {};
         Object.entries(values).forEach(([k, v]) => {
           if (k === 'follow_up_required') return;
           if (v !== '' && v !== null && v !== undefined) body[k] = typeof v === 'string' ? v.trim() : v;
@@ -221,20 +273,20 @@ export default function ServiceHistory() {
           toast.success('Visit rescheduled');
         } else {
           if (!values.visit_date || !values.visit_time) throw new Error('Visit date and time are required');
-          await scheduleEvaluationVisit(request.id, values);
+          await scheduleEvaluationVisit(request.id, values as VisitScheduleInput); // date and time checked above
           toast.success('Visit scheduled — the farmer has been notified');
         }
       }
       setAction(null);
       refresh();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const tabs = useMemo(() => [
+  const tabs = useMemo((): TabItem<HistoryTab>[] => [
     { id: 'mine', label: 'Assigned to me', icon: ListChecks },
     { id: 'pool', label: 'Unassigned', icon: Inbox },
   ], []);
@@ -409,7 +461,7 @@ export default function ServiceHistory() {
   );
 }
 
-function RequestDetail({ r, farmerName }) {
+function RequestDetail({ r, farmerName }: { r: ServiceRequest; farmerName: string }) {
   const details = r.harvest_details || r.harvesting_plan_details || r.ipm_routine_details || r.pest_management_details;
   const st = statusMeta(r.status);
   return (

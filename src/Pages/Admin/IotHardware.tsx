@@ -1,37 +1,50 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Cpu, Router, Plus, RefreshCw, KeyRound, Ban, CheckCircle2, Pencil, Radio } from 'lucide-react';
 import { listFarms } from '../../services/farmsService';
 import {
   listGateways, listDevices, createGateway, updateGateway, revokeGateway, createDevice, updateDevice, activateDevice, revokeDevice,
   freshnessOf, ago, DEVICE_TYPES,
+  type Device, type DeviceCreate, type DeviceStatus, type DeviceType, type DeviceUpdate, type Gateway, type GatewayCreate,
+  type GatewayStatus, type GatewayUpdate,
 } from '../../services/iotService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, Spinner, ErrorState, Dialog, Table, Td, Tabs,
+  type Tone,
 } from '../../components/Ui/kit';
 import { FreshnessBadge } from '../Shared/FarmSensors';
 
 /** inputClass is full width; swap in a fixed width for inline filters. */
 // Literal class names so Tailwind generates them.
-const WIDTHS = { 'w-48': 'w-full sm:w-48', 'w-56': 'w-full sm:w-56', 'w-64': 'w-full sm:w-64', 'w-auto': 'w-auto' };
-const sized = (w) => inputClass.replace('w-full', WIDTHS[w]);
+const WIDTHS = { 'w-48': 'w-full sm:w-48', 'w-64': 'w-full sm:w-64' };
+const sized = (w: keyof typeof WIDTHS) => inputClass.replace('w-full', WIDTHS[w]);
 
-const STATUS_TONE = { pending: 'amber', active: 'brand', revoked: 'slate', commissioning: 'blue' };
-const STATUS_LABEL = { pending: 'Needs key', active: 'Active', revoked: 'Revoked', commissioning: 'Being installed' };
+const STATUS_TONE: Record<GatewayStatus | DeviceStatus, Tone> = { pending: 'amber', active: 'brand', revoked: 'slate', commissioning: 'blue' };
+const STATUS_LABEL: Record<GatewayStatus | DeviceStatus, string> = { pending: 'Needs key', active: 'Active', revoked: 'Revoked', commissioning: 'Being installed' };
 
-const fieldError = (err, field) => err?.fields?.find((f) => f.field === field)?.message;
+const fieldError = (err: ApiError | null, field: string) => err?.fields?.find((f) => f.field === field)?.message;
 
 /** Farm dropdown with server-side search. */
-function FarmSelect({ value, onChange, allowAll }) {
+interface FarmOption {
+  id: string;
+  farmName: string;
+  farmerName?: string;
+  archived_at?: string | null;
+}
+
+type InputEvent = ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>;
+
+function FarmSelect({ value, onChange, allowAll }: { value: string; onChange: (id: string) => void; allowAll?: boolean }) {
   const [search, setSearch] = useState('');
-  const [farms, setFarms] = useState([]);
+  const [farms, setFarms] = useState<FarmOption[]>([]);
   useEffect(() => {
     let cancelled = false;
     const t = setTimeout(() => {
       listFarms({ limit: 50, search: search || undefined })
-        .then((r) => !cancelled && setFarms(r.data.filter((f) => !f.archived_at)))
-        .catch(() => !cancelled && setFarms([]));
+        .then((r: { data: FarmOption[] }) => { if (!cancelled) setFarms(r.data.filter((f) => !f.archived_at)); })
+        .catch(() => { if (!cancelled) setFarms([]); });
     }, 300);
     return () => { cancelled = true; clearTimeout(t); };
   }, [search]);
@@ -47,28 +60,34 @@ function FarmSelect({ value, onChange, allowAll }) {
   );
 }
 
-function GatewayDialog({ gateway, farmId, onClose, onSaved }) {
+interface GatewayDialogProps {
+  gateway?: Gateway;
+  farmId: string;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+function GatewayDialog({ gateway, farmId, onClose, onSaved }: GatewayDialogProps) {
   const toast = useToast();
-  const editing = Boolean(gateway);
   const [form, setForm] = useState({
     farm_id: farmId || '', serial: '', name: gateway?.name || '', public_key: '',
     firmware_version: gateway?.firmware_version || '', notes: gateway?.notes || '',
   });
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const [error, setError] = useState<ApiError | null>(null);
+  const set = (k: keyof typeof form) => (e: InputEvent) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
-      if (editing) {
-        const body = { name: form.name, firmware_version: form.firmware_version || null, notes: form.notes || null };
+      if (gateway) {
+        const body: GatewayUpdate = { name: form.name, firmware_version: form.firmware_version || null, notes: form.notes || null };
         if (form.public_key.trim()) body.public_key = form.public_key.trim();
         await updateGateway(gateway.id, body);
         toast.success(form.public_key.trim() ? 'Key saved; the gateway can now send data' : 'Gateway updated');
       } else {
-        const body = { farm_id: form.farm_id, serial: form.serial.trim(), name: form.name.trim() };
+        const body: GatewayCreate = { farm_id: form.farm_id, serial: form.serial.trim(), name: form.name.trim() };
         if (form.public_key.trim()) body.public_key = form.public_key.trim();
         if (form.firmware_version) body.firmware_version = form.firmware_version;
         if (form.notes) body.notes = form.notes;
@@ -77,18 +96,18 @@ function GatewayDialog({ gateway, farmId, onClose, onSaved }) {
       }
       onSaved();
     } catch (e) {
-      setError(e);
+      setError(e as ApiError);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Dialog open title={editing ? `Edit ${gateway.name}` : 'Register gateway'} onClose={onClose} size="lg"
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving}>{editing ? 'Save' : 'Register'}</Button></>}>
+    <Dialog open title={gateway ? `Edit ${gateway.name}` : 'Register gateway'} onClose={onClose} size="lg"
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving}>{gateway ? 'Save' : 'Register'}</Button></>}>
       <div className="space-y-4">
         {error && !error.fields && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error.message}</p>}
-        {!editing && (
+        {!gateway && (
           <>
             <Field label="Farm" required hint={fieldError(error, 'farm_id')}>
               <FarmSelect value={form.farm_id} onChange={(id) => setForm((f) => ({ ...f, farm_id: id }))} />
@@ -101,8 +120,8 @@ function GatewayDialog({ gateway, farmId, onClose, onSaved }) {
         <Field label="Name" required hint={fieldError(error, 'name')}>
           <input className={inputClass} value={form.name} onChange={set('name')} placeholder="e.g. Main gateway, near the store" />
         </Field>
-        <Field label={editing && gateway.has_public_key ? 'Replace public key' : 'Public key'}
-          hint={fieldError(error, 'public_key') || (editing && gateway.has_public_key
+        <Field label={gateway?.has_public_key ? 'Replace public key' : 'Public key'}
+          hint={fieldError(error, 'public_key') || (gateway?.has_public_key
             ? `Current key fingerprint ${gateway.public_key_fingerprint}. Paste a new key only to rotate it; the old key stops working at once.`
             : 'Shown by the gateway on first start. Without it the gateway is registered but cannot send data.')}>
           <input className={inputClass + ' font-mono'} value={form.public_key} onChange={set('public_key')} placeholder="base64, 44 characters" />
@@ -116,25 +135,33 @@ function GatewayDialog({ gateway, farmId, onClose, onSaved }) {
   );
 }
 
-function DeviceDialog({ device, gateways, onClose, onSaved }) {
+interface DeviceDialogProps {
+  device?: Device;
+  gateways: Gateway[];
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+function DeviceDialog({ device, gateways, onClose, onSaved }: DeviceDialogProps) {
   const toast = useToast();
-  const editing = Boolean(device);
   const [form, setForm] = useState({
     gateway_id: device?.gateway_id || gateways.find((g) => g.status !== 'revoked')?.id || '',
-    serial: '', name: device?.name || '', device_type: device?.device_type || 'soil_station',
+    serial: '', name: device?.name || '', device_type: (device?.device_type || 'soil_station') as DeviceType,
     mesh_node_id: device?.mesh_node_id || '', zone_label: device?.zone_label || '',
     interval_min: String(Math.round((device?.report_interval_seconds || 900) / 60)),
-    low_battery_mv: device?.low_battery_mv ?? 3300, latitude: device?.latitude ?? '', longitude: device?.longitude ?? '',
+    // Text inputs hold strings; empty means "not set".
+    low_battery_mv: device ? String(device.low_battery_mv ?? '') : '3300',
+    latitude: String(device?.latitude ?? ''), longitude: String(device?.longitude ?? ''),
   });
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const num = (v) => (v === '' || v === null ? null : Number(v));
+  const [error, setError] = useState<ApiError | null>(null);
+  const set = (k: keyof typeof form) => (e: InputEvent) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const num = (v: string) => (v.trim() === '' ? null : Number(v));
 
   const save = async () => {
     setSaving(true);
     setError(null);
-    const body = {
+    const body: DeviceUpdate = {
       name: form.name.trim(),
       mesh_node_id: form.mesh_node_id.trim() || null,
       zone_label: form.zone_label.trim() || null,
@@ -144,27 +171,28 @@ function DeviceDialog({ device, gateways, onClose, onSaved }) {
       longitude: num(form.longitude),
     };
     try {
-      if (editing) {
+      if (device) {
         await updateDevice(device.id, body);
         toast.success('Device updated');
       } else {
-        await createDevice({ ...body, serial: form.serial.trim(), gateway_id: form.gateway_id, device_type: form.device_type });
+        const create: DeviceCreate = { ...body, name: form.name.trim(), serial: form.serial.trim(), gateway_id: form.gateway_id, device_type: form.device_type };
+        await createDevice(create);
         toast.success('Device registered. Power it on; accept the installation after its first reading arrives.');
       }
       onSaved();
     } catch (e) {
-      setError(e);
+      setError(e as ApiError);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Dialog open title={editing ? `Edit ${device.name}` : 'Register device'} onClose={onClose} size="lg"
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving}>{editing ? 'Save' : 'Register'}</Button></>}>
+    <Dialog open title={device ? `Edit ${device.name}` : 'Register device'} onClose={onClose} size="lg"
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving}>{device ? 'Save' : 'Register'}</Button></>}>
       <div className="space-y-4">
         {error && !error.fields && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error.message}</p>}
-        {!editing && (
+        {!device && (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Gateway" required hint={fieldError(error, 'gateway_id') || 'The device belongs to this gateway\'s farm'}>
               <select className={inputClass} value={form.gateway_id} onChange={set('gateway_id')}>
@@ -193,7 +221,7 @@ function DeviceDialog({ device, gateways, onClose, onSaved }) {
             <input type="number" min="1" max="1440" className={inputClass} value={form.interval_min} onChange={set('interval_min')} />
           </Field>
           <Field label="Low battery alert below (mV)" hint={fieldError(error, 'low_battery_mv') || 'Leave empty for no battery alerts'}>
-            <input type="number" className={inputClass} value={form.low_battery_mv ?? ''} onChange={set('low_battery_mv')} />
+            <input type="number" className={inputClass} value={form.low_battery_mv} onChange={set('low_battery_mv')} />
           </Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Latitude" hint={fieldError(error, 'latitude')}><input type="number" step="any" className={inputClass} value={form.latitude} onChange={set('latitude')} /></Field>
@@ -205,11 +233,20 @@ function DeviceDialog({ device, gateways, onClose, onSaved }) {
   );
 }
 
-function RevokeDialog({ item, kind, onClose, onDone }) {
+type RevokeKind = 'gateway' | 'device';
+
+interface RevokeDialogProps {
+  item: Gateway | Device;
+  kind: RevokeKind;
+  onClose: () => void;
+  onDone: () => void;
+}
+
+function RevokeDialog({ item, kind, onClose, onDone }: RevokeDialogProps) {
   const toast = useToast();
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const submit = async () => {
     setSaving(true);
     try {
@@ -217,7 +254,7 @@ function RevokeDialog({ item, kind, onClose, onDone }) {
       toast.success(`${item.name} revoked`);
       onDone();
     } catch (e) {
-      setError(e.message);
+      setError((e as Error).message);
       setSaving(false);
     }
   };
@@ -239,16 +276,28 @@ function RevokeDialog({ item, kind, onClose, onDone }) {
 }
 
 /** Admin: register and manage gateways and sensor devices. */
+type DialogState =
+  | { type: 'gateway'; item?: Gateway }
+  | { type: 'device'; item?: Device }
+  | { type: 'revoke'; kind: RevokeKind; item: Gateway | Device };
+
+interface LoadState {
+  loading: boolean;
+  error: ApiError | null;
+  gateways: Gateway[];
+  devices: Device[];
+}
+
 export default function IotHardware() {
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const farmId = params.get('farm') || '';
-  const [tab, setTab] = useState('devices');
-  const [state, setState] = useState({ loading: true, error: null, gateways: [], devices: [] });
-  const [dialog, setDialog] = useState(null);
-  const [busy, setBusy] = useState(null);
+  const [tab, setTab] = useState<'devices' | 'gateways'>('devices');
+  const [state, setState] = useState<LoadState>({ loading: true, error: null, gateways: [], devices: [] });
+  const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const setFarm = (id) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('farm', id); else n.delete('farm'); return n; }, { replace: true });
+  const setFarm = (id: string) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('farm', id); else n.delete('farm'); return n; }, { replace: true });
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, error: null }));
@@ -257,20 +306,20 @@ export default function IotHardware() {
       const [gateways, devices] = await Promise.all([listGateways(q), listDevices(q)]);
       setState({ loading: false, error: null, gateways, devices });
     } catch (error) {
-      setState((s) => ({ ...s, loading: false, error }));
+      setState((s) => ({ ...s, loading: false, error: error as ApiError }));
     }
   }, [farmId]);
 
   useEffect(() => { load(); }, [load]);
 
-  const activate = async (d) => {
+  const activate = async (d: Device) => {
     setBusy(d.id);
     try {
       await activateDevice(d.id);
       toast.success(`${d.name} accepted; it now raises offline and battery alerts`);
       load();
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(null);
     }

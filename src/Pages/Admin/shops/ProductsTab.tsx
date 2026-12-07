@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Plus, Search, Eye, Pencil, Trash2, PackageX } from 'lucide-react';
-import { getAllProducts, createProduct, updateProduct, deleteProduct } from '../../../services/productsService';
-import { getSuppliers } from '../../../services/marketStorageService';
+import {
+  getAllProducts, createProduct, updateProduct, deleteProduct,
+  type PaginationMeta, type Product, type ProductCategory, type ProductCreate, type ProductStatus, type ProductUnit,
+} from '../../../services/productsService';
+import { getSuppliers, type Supplier } from '../../../services/marketStorageService';
 import { useToast } from '../../../components/Ui/Toast';
 import { useConfirm } from '../../../components/Ui/ConfirmDialog';
 import {
@@ -10,9 +13,24 @@ import {
 import { errMsg, rwf, fmtDate, ALL_CATEGORIES, CREATE_CATEGORIES, categoryLabel, UNITS, PRODUCT_STATUSES, productStatusTone } from './utils';
 
 const PAGE_SIZE = 20;
-const emptyProduct = () => ({ name: '', category: 'irrigation', description: '', price: '', quantity: '', unit: 'piece', supplier_id: '', brand: '', image: '', status: 'available' });
+interface ProductForm {
+  name: string;
+  category: ProductCategory;
+  description: string;
+  price: string;
+  quantity: string;
+  unit: ProductUnit;
+  supplier_id: string;
+  brand: string;
+  image: string;
+  status: ProductStatus;
+}
 
-function useDebounced(value, delay = 350) {
+type DialogMode = 'create' | 'edit' | 'view';
+
+const emptyProduct = (): ProductForm => ({ name: '', category: 'irrigation', description: '', price: '', quantity: '', unit: 'piece', supplier_id: '', brand: '', image: '', status: 'available' });
+
+function useDebounced<T>(value: T, delay = 350): T {
   const [v, setV] = useState(value);
   useEffect(() => {
     const t = setTimeout(() => setV(value), delay);
@@ -24,18 +42,18 @@ function useDebounced(value, delay = 350) {
 export default function ProductsTab() {
   const toast = useToast();
   const confirm = useConfirm();
-  const [products, setProducts] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [products, setProducts] = useState<Product[]>([]);
+  const [pagination, setPagination] = useState<Partial<PaginationMeta>>({});
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounced(search);
   const [category, setCategory] = useState('');
   const [status, setStatus] = useState('');
-  const [suppliers, setSuppliers] = useState([]);
-  const [dialog, setDialog] = useState(null); // { mode: 'create'|'edit'|'view', product? }
-  const [form, setForm] = useState(emptyProduct);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [dialog, setDialog] = useState<{ mode: DialogMode; product?: Product } | null>(null);
+  const [form, setForm] = useState<ProductForm>(emptyProduct);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -58,9 +76,9 @@ export default function ProductsTab() {
     getSuppliers({ include_shops: 'true', limit: 100 }).then((d) => setSuppliers(Array.isArray(d) ? d : [])).catch(() => setSuppliers([]));
   }, []);
 
-  const supplierName = (id) => suppliers.find((s) => s.id === id)?.name;
+  const supplierName = (id: string) => suppliers.find((s) => s.id === id)?.name;
 
-  const open = (mode, product) => {
+  const open = (mode: DialogMode, product?: Product) => {
     setForm(product ? {
       name: product.name || '', category: product.category || 'irrigation', description: product.description || '',
       price: String(product.price ?? ''), quantity: String(product.quantity ?? ''), unit: product.unit || 'piece',
@@ -69,10 +87,12 @@ export default function ProductsTab() {
     setDialog({ mode, product });
   };
 
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  // Select values are the option values listed below (DOM boundary).
+  const set = (k: keyof ProductForm) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!dialog) return;
     const price = Number(form.price);
     const quantity = Number(form.quantity);
     if (form.name.trim().length < 2) { toast.error('Name must be at least 2 characters'); return; }
@@ -81,7 +101,7 @@ export default function ProductsTab() {
     if (!form.supplier_id) { toast.error('Choose a supplier'); return; }
     setSaving(true);
     try {
-      const payload = {
+      const payload: ProductCreate = {
         name: form.name.trim(), category: form.category, price, quantity, unit: form.unit, supplier_id: form.supplier_id,
         description: form.description.trim() || undefined, brand: form.brand.trim() || undefined,
         images: form.image.trim() ? [form.image.trim()] : [],
@@ -90,7 +110,8 @@ export default function ProductsTab() {
         await createProduct(payload);
         toast.success('Product created');
       } else {
-        await updateProduct(dialog.product.id, { ...payload, ...(quantity > 0 ? { status: form.status } : {}) });
+        // Edit mode always carries the product (see open()).
+        await updateProduct(dialog.product?.id as string, { ...payload, ...(quantity > 0 ? { status: form.status } : {}) });
         toast.success('Product updated');
       }
       setDialog(null);
@@ -102,7 +123,7 @@ export default function ProductsTab() {
     }
   };
 
-  const remove = async (p) => {
+  const remove = async (p: Product) => {
     const ok = await confirm(`Discontinue ${p.name}? It will be hidden from shops and growers.`, { confirmLabel: 'Discontinue' });
     if (!ok) return;
     try {

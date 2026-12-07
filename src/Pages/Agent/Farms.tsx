@@ -1,45 +1,65 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type FormEvent, type ReactNode } from 'react';
 import { Trees, Plus, RefreshCw, Search, Eye, Pencil, Sprout, Ruler, Leaf, Bug, CheckCircle2 } from 'lucide-react';
 import {
   listFarmsPage, createFarm, updateFarm, getFarmsOverview,
   getFarmDetails, getFarmHistory, getFarmProductionStats,
+  type Farm, type FarmDetails, type FarmHistory, type FarmInput, type FarmProductionStats, type FarmsOverview,
+  type FarmStatus, type Pagination as FarmPagination,
 } from '../../services/farmsService';
 import {
   getFarmTreeSummary, listFarmTrees, addTreeRecord,
   listFarmTreeDiseases, reportTreeDisease, updateTreeDisease,
+  type TreeDisease, type TreeRecord, type TreeRecordInput, type TreeSummary,
 } from '../../services/treesService';
 import { listProvinces, listDistricts, listSectors, listCells, listVillages } from '../../services/geographyService';
-import { listUsersPage } from '../../services/usersService';
+import { listUsersPage, type User } from '../../services/usersService';
+import type { DiseaseSeverity } from '../../services/diseasesService';
+import type { ApiError } from '../../services/apiClient';
+import type { FarmerLocation, LocationKey } from './agentHelpers';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS } from '../../utils/rwanda';
 import { useToast } from '../../components/Ui/Toast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
-  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,
+  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type Tone,
 } from '../../components/Ui/kit';
 
-const STATUS_OPTIONS = ['preparing', 'planted', 'growing', 'producing', 'harvesting', 'dormant'];
-const SEVERITY_OPTIONS = ['low', 'medium', 'high', 'critical'];
-const STATUS_TONE = { preparing: 'slate', planted: 'blue', growing: 'blue', producing: 'brand', harvesting: 'amber', dormant: 'slate' };
-const SEVERITY_TONE = { low: 'brand', medium: 'amber', high: 'rose', critical: 'rose' };
-const LEVELS = ['province', 'district', 'sector', 'cell', 'village'];
-const CHILD_LOADERS = { province: listDistricts, district: listSectors, sector: listCells, cell: listVillages };
+const STATUS_OPTIONS: FarmStatus[] = ['preparing', 'planted', 'growing', 'producing', 'harvesting', 'dormant'];
+const SEVERITY_OPTIONS: DiseaseSeverity[] = ['low', 'medium', 'high', 'critical'];
+const STATUS_TONE: Record<FarmStatus, Tone> = { preparing: 'slate', planted: 'blue', growing: 'blue', producing: 'brand', harvesting: 'amber', dormant: 'slate' };
+const SEVERITY_TONE: Record<DiseaseSeverity, Tone> = { low: 'brand', medium: 'amber', high: 'rose', critical: 'rose' };
+const LEVELS: LocationKey[] = ['province', 'district', 'sector', 'cell', 'village'];
 
-const emptyLocation = { province: '', district: '', sector: '', cell: '', village: '' };
+/** An administrative division as the geography API lists it. */
+interface DivisionOption {
+  id: string;
+  name: string;
+}
+
+const CHILD_LOADERS: Partial<Record<LocationKey, (parentId: string) => Promise<DivisionOption[]>>> = { province: listDistricts, district: listSectors, sector: listCells, cell: listVillages };
+
+const emptyLocation: FarmerLocation = { province: '', district: '', sector: '', cell: '', village: '' };
 const today = () => new Date().toISOString().slice(0, 10);
-const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
-const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
-const farmName = (f) => f?.farmName || f?.farm_name || 'Unnamed farm';
-const placeOf = (loc) => [loc?.sector, loc?.district].filter(Boolean).join(', ') || loc?.province || '—';
-const num = (v) => (v === '' || v === null || v === undefined ? undefined : Number(v));
+const fmtDate = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString() : '—');
+const cap = (s: string | null | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
+const farmName = (f: { farmName?: string | null; farm_name?: string | null } | null | undefined) => f?.farmName || f?.farm_name || 'Unnamed farm';
+const placeOf = (loc: Partial<Record<LocationKey, string | null>> | null | undefined) => [loc?.sector, loc?.district].filter(Boolean).join(', ') || loc?.province || '—';
+const num = (v: string | number | null | undefined) => (v === '' || v === null || v === undefined ? undefined : Number(v));
 
 /**
  * Province → district → sector → cell → village picker. Uses the geography
  * API when it has data; otherwise falls back to the static NISR province /
  * district lists and free-text sector/cell/village. Stores names, not ids.
  */
-export const LocationFields = ({ value = emptyLocation, onChange }) => {
-  const [opts, setOpts] = useState({ province: [], district: [], sector: [], cell: [], village: [] });
-  const [ids, setIds] = useState({});
+export interface LocationFieldsProps {
+  value?: FarmerLocation;
+  onChange: (location: FarmerLocation) => void;
+}
+
+type LevelOptions = Record<LocationKey, DivisionOption[]>;
+
+export const LocationFields = ({ value = emptyLocation, onChange }: LocationFieldsProps) => {
+  const [opts, setOpts] = useState<LevelOptions>({ province: [], district: [], sector: [], cell: [], village: [] });
+  const [ids, setIds] = useState<Partial<Record<LocationKey, string>>>({});
 
   useEffect(() => {
     listProvinces()
@@ -47,10 +67,10 @@ export const LocationFields = ({ value = emptyLocation, onChange }) => {
       .catch(() => {});
   }, []);
 
-  const pick = async (level, id) => {
+  const pick = async (level: LocationKey, id: string) => {
     const item = opts[level].find((x) => x.id === id);
     const idx = LEVELS.indexOf(level);
-    const next = { ...value, [level]: item?.name || '' };
+    const next: FarmerLocation = { ...value, [level]: item?.name || '' };
     const nextIds = { ...ids, [level]: id };
     const nextOpts = { ...opts };
     LEVELS.slice(idx + 1).forEach((l) => {
@@ -62,9 +82,10 @@ export const LocationFields = ({ value = emptyLocation, onChange }) => {
     setOpts(nextOpts);
     onChange(next);
     const child = LEVELS[idx + 1];
-    if (id && child && CHILD_LOADERS[level]) {
+    const loadChildren = CHILD_LOADERS[level];
+    if (id && child && loadChildren) {
       try {
-        const list = await CHILD_LOADERS[level](id);
+        const list = await loadChildren(id);
         setOpts((o) => ({ ...o, [child]: Array.isArray(list) ? list : [] }));
       } catch {
         /* free-text fallback for this level */
@@ -72,14 +93,14 @@ export const LocationFields = ({ value = emptyLocation, onChange }) => {
     }
   };
 
-  const setText = (level, text) => {
+  const setText = (level: LocationKey, text: string) => {
     const idx = LEVELS.indexOf(level);
-    const next = { ...value, [level]: text };
+    const next: FarmerLocation = { ...value, [level]: text };
     if (level === 'province') LEVELS.slice(idx + 1, idx + 2).forEach((l) => { next[l] = ''; });
     onChange(next);
   };
 
-  const renderLevel = (level) => {
+  const renderLevel = (level: LocationKey) => {
     const label = cap(level);
     const apiOptions = opts[level];
     if (apiOptions.length > 0) {
@@ -116,20 +137,58 @@ export const LocationFields = ({ value = emptyLocation, onChange }) => {
   );
 };
 
-const emptyFarm = () => ({
+type CountKey = 'total_trees' | 'age_0_2' | 'age_3_5' | 'age_6_10' | 'age_above_10' | 'healthy_count' | 'diseased_count' | 'dead_count';
+type DetailTab = 'overview' | 'trees' | 'history';
+
+interface FarmForm {
+  id?: string;
+  farmer_id: string;
+  farm_name: string;
+  farm_size: number | string;
+  tree_count: number | string;
+  varieties: string;
+  planting_date: string;
+  expected_harvest: string;
+  status: FarmStatus;
+  notes: string;
+  location: FarmerLocation;
+}
+
+type CensusForm = Record<CountKey, string> & { record_date: string; notes: string };
+
+interface TreeDiseaseForm {
+  disease_name: string;
+  affected_count: string;
+  severity: DiseaseSeverity;
+  detected_date: string;
+  notes: string;
+}
+
+interface FarmTrees {
+  summary: TreeSummary;
+  records: TreeRecord[];
+  diseases: TreeDisease[];
+}
+
+const emptyFarm = (): FarmForm => ({
   farmer_id: '', farm_name: '', farm_size: '', tree_count: '', varieties: '', planting_date: '',
   expected_harvest: '', status: 'planted', notes: '', location: { ...emptyLocation },
 });
-const emptyCensus = () => ({
+const emptyCensus = (): CensusForm => ({
   record_date: today(), total_trees: '', age_0_2: '', age_3_5: '', age_6_10: '', age_above_10: '',
   healthy_count: '', diseased_count: '', dead_count: '', notes: '',
 });
-const emptyTreeDisease = () => ({ disease_name: '', affected_count: '', severity: 'low', detected_date: today(), notes: '' });
+const emptyTreeDisease = (): TreeDiseaseForm => ({ disease_name: '', affected_count: '', severity: 'low', detected_date: today(), notes: '' });
 
 /** Farmer picker with server-side search. */
-const FarmerPicker = ({ value, onChange }) => {
+interface FarmerIdPickerProps {
+  value: string;
+  onChange: (farmerId: string) => void;
+}
+
+const FarmerPicker = ({ value, onChange }: FarmerIdPickerProps) => {
   const [search, setSearch] = useState('');
-  const [options, setOptions] = useState([]);
+  const [options, setOptions] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -160,39 +219,46 @@ const FarmerPicker = ({ value, onChange }) => {
   );
 };
 
-const Detail = ({ label, children }) => (
+const Detail = ({ label, children }: { label: ReactNode; children?: ReactNode }) => (
   <div>
     <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
     <dd className="mt-0.5 text-sm text-slate-900">{children ?? '—'}</dd>
   </div>
 );
 
+/** One history table: title, rows and how to render a row's cells. */
+type HistorySection = [string, { id: string }[] | undefined, (row: { id: string }) => ReactNode[]];
+
+const historySection = <T extends { id: string }>(title: string, rows: T[] | undefined, cols: (row: T) => ReactNode[]): HistorySection =>
+  // rows and cols always come together, so cols only ever sees rows of type T.
+  [title, rows, cols as (row: { id: string }) => ReactNode[]];
+
 const Farms = () => {
   const toast = useToast();
 
-  const [farms, setFarms] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [farms, setFarms] = useState<Farm[]>([]);
+  const [pagination, setPagination] = useState<Partial<FarmPagination>>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [overview, setOverview] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [overview, setOverview] = useState<FarmsOverview | null>(null);
 
-  const [formMode, setFormMode] = useState(null); // 'create' | 'edit'
+  const [formMode, setFormMode] = useState<'create' | 'edit' | null>(null); // 'create' | 'edit'
   const [form, setForm] = useState(emptyFarm);
   const [saving, setSaving] = useState(false);
 
-  const [selected, setSelected] = useState(null);
-  const [tab, setTab] = useState('overview');
-  const [details, setDetails] = useState(null);
-  const [stats, setStats] = useState(null);
-  const [history, setHistory] = useState(null);
-  const [trees, setTrees] = useState(null); // { summary, records, diseases }
+  const [selected, setSelected] = useState<Farm | null>(null);
+  const [tab, setTab] = useState<DetailTab>('overview');
+  const [details, setDetails] = useState<FarmDetails | null>(null);
+  const [stats, setStats] = useState<FarmProductionStats | null>(null);
+  const [history, setHistory] = useState<FarmHistory | null>(null);
+  const [trees, setTrees] = useState<FarmTrees | null>(null); // { summary, records, diseases }
   const [detailLoading, setDetailLoading] = useState(false);
 
-  const [census, setCensus] = useState(null);
-  const [treeDisease, setTreeDisease] = useState(null);
+  const [census, setCensus] = useState<CensusForm | null>(null);
+  const [treeDisease, setTreeDisease] = useState<TreeDiseaseForm | null>(null);
   const [subSaving, setSubSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -203,7 +269,7 @@ const Farms = () => {
       setFarms(res.data);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
     } finally {
       setLoading(false);
     }
@@ -226,7 +292,7 @@ const Farms = () => {
     setForm(emptyFarm());
     setFormMode('create');
   };
-  const openEdit = (farm) => {
+  const openEdit = (farm: Farm) => {
     setForm({
       id: farm.id,
       farmer_id: farm.farmer_id,
@@ -242,9 +308,9 @@ const Farms = () => {
     });
     setFormMode('edit');
   };
-  const setF = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const setF = <K extends keyof FarmForm>(k: K, v: FarmForm[K]) => setForm((f) => ({ ...f, [k]: v }));
 
-  const submitFarm = async (e) => {
+  const submitFarm = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (formMode === 'create' && !form.farmer_id) return toast.error('Please select a farmer');
     if (!form.farm_name.trim()) return toast.error('Farm name is required');
@@ -252,7 +318,7 @@ const Farms = () => {
     if (form.tree_count !== '' && (!Number.isInteger(Number(form.tree_count)) || Number(form.tree_count) < 0)) {
       return toast.error('Tree count must be a whole number');
     }
-    const payload = {
+    const payload: FarmInput = {
       farm_name: form.farm_name.trim(),
       farm_size: num(form.farm_size),
       tree_count: num(form.tree_count),
@@ -263,7 +329,7 @@ const Farms = () => {
       notes: form.notes.trim() || undefined,
       location: form.location,
     };
-    Object.keys(payload).forEach((k) => payload[k] === undefined && delete payload[k]);
+    (Object.keys(payload) as (keyof FarmInput)[]).forEach((k) => payload[k] === undefined && delete payload[k]);
     setSaving(true);
     try {
       if (formMode === 'create') {
@@ -271,21 +337,21 @@ const Farms = () => {
         toast.success('Farm registered');
         setPage(1);
       } else {
-        await updateFarm(form.id, payload);
+        await updateFarm(form.id as string, payload); // edit mode: openEdit always sets id
         toast.success('Farm updated');
       }
       setFormMode(null);
       load();
       loadOverview();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setSaving(false);
     }
   };
 
   // ---- detail ----
-  const loadTrees = useCallback(async (farmId) => {
+  const loadTrees = useCallback(async (farmId: string) => {
     const [summary, records, diseases] = await Promise.all([
       getFarmTreeSummary(farmId),
       listFarmTrees(farmId),
@@ -294,7 +360,7 @@ const Farms = () => {
     setTrees({ summary, records, diseases });
   }, []);
 
-  const openDetail = async (farm) => {
+  const openDetail = async (farm: Farm) => {
     setSelected(farm);
     setTab('overview');
     setDetails(null);
@@ -307,13 +373,13 @@ const Farms = () => {
       setDetails(d);
       setStats(s);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setDetailLoading(false);
     }
   };
 
-  const changeTab = async (t) => {
+  const changeTab = async (t: DetailTab) => {
     setTab(t);
     if (!selected) return;
     try {
@@ -326,16 +392,17 @@ const Farms = () => {
         setHistory(await getFarmHistory(selected.id));
       }
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setDetailLoading(false);
     }
   };
 
-  const submitCensus = async (e) => {
+  const submitCensus = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const counts = ['total_trees', 'age_0_2', 'age_3_5', 'age_6_10', 'age_above_10', 'healthy_count', 'diseased_count', 'dead_count'];
-    const payload = { record_date: census.record_date || undefined, notes: census.notes.trim() || undefined };
+    if (!census || !selected) return;
+    const counts: CountKey[] = ['total_trees', 'age_0_2', 'age_3_5', 'age_6_10', 'age_above_10', 'healthy_count', 'diseased_count', 'dead_count'];
+    const payload: TreeRecordInput & Partial<Record<CountKey, number>> = { record_date: census.record_date || undefined, notes: census.notes.trim() || undefined };
     for (const k of counts) {
       if (census[k] === '') continue;
       const n = Number(census[k]);
@@ -354,14 +421,15 @@ const Farms = () => {
       load();
       loadOverview();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setSubSaving(false);
     }
   };
 
-  const submitTreeDisease = async (e) => {
+  const submitTreeDisease = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!treeDisease || !selected) return;
     if (!treeDisease.disease_name.trim()) return toast.error('Disease name is required');
     const affected = num(treeDisease.affected_count);
     if (affected !== undefined && (!Number.isInteger(affected) || affected < 0)) return toast.error('Affected trees must be a whole number');
@@ -378,19 +446,20 @@ const Farms = () => {
       setTreeDisease(null);
       await loadTrees(selected.id);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setSubSaving(false);
     }
   };
 
-  const markTreated = async (d) => {
+  const markTreated = async (d: TreeDisease) => {
+    if (!selected) return;
     try {
       await updateTreeDisease(d.id, { treated: true });
       toast.success(`${d.disease_name} marked as treated`);
       await loadTrees(selected.id);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     }
   };
 
@@ -496,7 +565,7 @@ const Farms = () => {
               <input className={inputClass} value={form.varieties} onChange={(e) => setF('varieties', e.target.value)} />
             </Field>
             <Field label="Status">
-              <select className={inputClass} value={form.status} onChange={(e) => setF('status', e.target.value)}>
+              <select className={inputClass} value={form.status} onChange={(e) => setF('status', e.target.value as FarmStatus)}>
                 {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
               </select>
             </Field>
@@ -529,7 +598,7 @@ const Farms = () => {
             <Spinner />
           ) : tab === 'overview' ? (
             <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <Detail label="Status"><Badge tone={STATUS_TONE[details?.status]}>{cap(details?.status)}</Badge></Detail>
+              <Detail label="Status"><Badge tone={details ? STATUS_TONE[details.status] : undefined}>{cap(details?.status)}</Badge></Detail>
               <Detail label="Size">{details?.farm_size ? `${details.farm_size} ha` : '—'}</Detail>
               <Detail label="Trees">{Number(details?.tree_count || 0).toLocaleString()}</Detail>
               <Detail label="Varieties">{details?.varieties?.length ? details.varieties.join(', ') : '—'}</Detail>
@@ -611,9 +680,9 @@ const Farms = () => {
           ) : (
             <div className="space-y-5">
               {[
-                ['Farm visits', history?.visits, (v) => [fmtDate(v.scheduled_at), v.purpose || v.visit_number, v.agent?.full_name || '—', cap(v.status)]],
-                ['Service requests', history?.service_requests, (r) => [fmtDate(r.created_at), r.title, cap(r.service_type), cap(r.status)]],
-                ['Reports', history?.reports, (r) => [fmtDate(r.created_at), r.title, cap(r.report_type), cap(r.status)]],
+                historySection('Farm visits', history?.visits, (v) => [fmtDate(v.scheduled_at), v.purpose || v.visit_number, v.agent?.full_name || '—', cap(v.status)]),
+                historySection('Service requests', history?.service_requests, (r) => [fmtDate(r.created_at), r.title, cap(r.service_type), cap(r.status)]),
+                historySection('Reports', history?.reports, (r) => [fmtDate(r.created_at), r.title, cap(r.report_type), cap(r.status)]),
               ].map(([title, rows, cols]) => (
                 <div key={title}>
                   <h3 className="mb-2 text-sm font-semibold text-slate-900">{title}</h3>
@@ -656,7 +725,7 @@ const Farms = () => {
             <Field label="Total trees" required className="col-span-2 sm:col-span-1">
               <input type="number" min="0" className={inputClass} value={census.total_trees} onChange={(e) => setCensus({ ...census, total_trees: e.target.value })} />
             </Field>
-            {[['age_0_2', 'Age 0–2 years'], ['age_3_5', 'Age 3–5 years'], ['age_6_10', 'Age 6–10 years'], ['age_above_10', 'Over 10 years'], ['healthy_count', 'Healthy'], ['diseased_count', 'Diseased'], ['dead_count', 'Dead']].map(([k, label]) => (
+            {([['age_0_2', 'Age 0–2 years'], ['age_3_5', 'Age 3–5 years'], ['age_6_10', 'Age 6–10 years'], ['age_above_10', 'Over 10 years'], ['healthy_count', 'Healthy'], ['diseased_count', 'Diseased'], ['dead_count', 'Dead']] as [CountKey, string][]).map(([k, label]) => (
               <Field key={k} label={label}>
                 <input type="number" min="0" className={inputClass} value={census[k]} onChange={(e) => setCensus({ ...census, [k]: e.target.value })} />
               </Field>
@@ -690,7 +759,7 @@ const Farms = () => {
               <input type="number" min="0" className={inputClass} value={treeDisease.affected_count} onChange={(e) => setTreeDisease({ ...treeDisease, affected_count: e.target.value })} />
             </Field>
             <Field label="Severity">
-              <select className={inputClass} value={treeDisease.severity} onChange={(e) => setTreeDisease({ ...treeDisease, severity: e.target.value })}>
+              <select className={inputClass} value={treeDisease.severity} onChange={(e) => setTreeDisease({ ...treeDisease, severity: e.target.value as DiseaseSeverity })}>
                 {SEVERITY_OPTIONS.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
               </select>
             </Field>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { ClipboardList, RefreshCw, Search, Eye, CheckCircle2, XCircle, UserPlus, Play, CheckSquare, Ban, CalendarClock, Hourglass, AlertTriangle } from 'lucide-react';
 import {
   listServiceRequestsByType,
@@ -10,18 +11,21 @@ import {
   cancelServiceRequest,
   scheduleEvaluationVisit,
   rescheduleEvaluationVisit,
+  type ApprovalInput,
+  type ServiceRequest,
 } from '../../services/serviceRequestsService';
-import { listUsersPage, getUser } from '../../services/usersService';
+import { listUsersPage, getUser, type Pagination as PageMeta, type User } from '../../services/usersService';
+import type { ApiError } from '../../services/apiClient';
 import { createNotification } from '../../services/notificationsService';
 import { useToast } from '../../components/Ui/Toast';
-import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Tabs, Pagination } from '../../components/Ui/kit';
-import { SERVICE_TYPES, STATUSES, PRIORITY_TONES, statusMeta, allowedActions, formatDate, formatLocation } from './serviceRequests/helpers';
+import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Tabs, Pagination, type IconType } from '../../components/Ui/kit';
+import { SERVICE_TYPES, STATUSES, PRIORITY_TONES, statusMeta, allowedActions, formatDate, formatLocation, type AdminAction, type UiServiceType } from './serviceRequests/helpers';
 import RequestDetailDialog from './serviceRequests/RequestDetailDialog';
-import ActionDialog from './serviceRequests/ActionDialog';
+import ActionDialog, { type ActionValues } from './serviceRequests/ActionDialog';
 
 const PAGE_SIZE = 15;
 
-const ACTIONS = [
+const ACTIONS: { id: AdminAction; label: string; icon: IconType; danger?: boolean }[] = [
   { id: 'approve', label: 'Approve', icon: CheckCircle2 },
   { id: 'assign', label: 'Assign agent', icon: UserPlus },
   { id: 'reschedule', label: 'Schedule visit', icon: CalendarClock },
@@ -31,7 +35,7 @@ const ACTIONS = [
   { id: 'cancel', label: 'Cancel', icon: Ban, danger: true },
 ];
 
-const SUCCESS = {
+const SUCCESS: Record<AdminAction, string> = {
   approve: 'Request approved',
   assign: 'Agent assigned',
   reschedule: 'Visit scheduled',
@@ -42,29 +46,48 @@ const SUCCESS = {
 };
 
 // The backend does not notify the farmer on approve/reject/start/cancel/schedule, so the page does.
-const FARMER_MESSAGES = {
+const FARMER_MESSAGES: Partial<Record<AdminAction, (r: ServiceRequest, v: ActionValues) => string>> = {
   approve: (r) => `Your request ${r.request_number} has been approved.`,
   reject: (r, v) => `Your request ${r.request_number} was rejected: ${v.notes.trim()}`,
   start: (r) => `Work on your request ${r.request_number} has started.`,
   cancel: (r, v) => `Your request ${r.request_number} has been cancelled${v.notes.trim() ? `: ${v.notes.trim()}` : '.'}`,
 };
 
+interface Filters {
+  status: string;
+  priority: string;
+  escalated: boolean;
+}
+
+interface ListState {
+  rows: ServiceRequest[];
+  pagination: Partial<PageMeta>;
+}
+
+/** Per-type totals; undefined when that type's count failed to load. */
+type TypeCounts = Partial<Record<UiServiceType, number | undefined>>;
+
+interface PendingAction {
+  type: AdminAction;
+  request: ServiceRequest;
+}
+
 /** Admin: review and process farmers' service requests (one tab per service type). */
 export default function ServiceRequests() {
   const toast = useToast();
-  const [type, setType] = useState('harvest');
-  const [filters, setFilters] = useState({ status: '', priority: '', escalated: false });
+  const [type, setType] = useState<UiServiceType>('harvest');
+  const [filters, setFilters] = useState<Filters>({ status: '', priority: '', escalated: false });
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [data, setData] = useState({ rows: [], pagination: {} });
-  const [counts, setCounts] = useState({});
-  const [pendingCounts, setPendingCounts] = useState({});
-  const [farmers, setFarmers] = useState({});
-  const [agents, setAgents] = useState([]);
+  const [data, setData] = useState<ListState>({ rows: [], pagination: {} });
+  const [counts, setCounts] = useState<TypeCounts>({});
+  const [pendingCounts, setPendingCounts] = useState<TypeCounts>({});
+  const [farmers, setFarmers] = useState<Record<string, User | null>>({});
+  const [agents, setAgents] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [detailId, setDetailId] = useState(null);
-  const [action, setAction] = useState(null); // { type, request }
+  const [error, setError] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [action, setAction] = useState<PendingAction | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -73,7 +96,7 @@ export default function ServiceRequests() {
       const res = await listServiceRequestsByType(type, { ...filters, page, limit: PAGE_SIZE });
       setData({ rows: res.data, pagination: res.pagination });
     } catch (e) {
-      setError(e.message);
+      setError((e as ApiError).message);
       setData({ rows: [], pagination: {} });
     } finally {
       setLoading(false);
@@ -82,12 +105,12 @@ export default function ServiceRequests() {
 
   // Per-type totals for the current filters (tab badges) and pending totals (stat cards).
   const loadCounts = useCallback(async () => {
-    const totals = async (opts) => {
+    const totals = async (opts: Partial<Filters>): Promise<TypeCounts> => {
       const entries = await Promise.all(
         SERVICE_TYPES.map((t) =>
           listServiceRequestsByType(t.id, { ...opts, limit: 1 })
-            .then((r) => [t.id, r.pagination?.total ?? 0])
-            .catch(() => [t.id, undefined])
+            .then((r): [UiServiceType, number | undefined] => [t.id, r.pagination?.total ?? 0])
+            .catch((): [UiServiceType, number | undefined] => [t.id, undefined])
         )
       );
       return Object.fromEntries(entries);
@@ -115,7 +138,7 @@ export default function ServiceRequests() {
   useEffect(() => {
     const missing = [...new Set(data.rows.map((r) => r.farmer_id).filter((id) => id && !(id in farmers)))];
     if (!missing.length) return;
-    Promise.all(missing.map((id) => getUser(id).then((u) => [id, u]).catch(() => [id, null]))).then((entries) =>
+    Promise.all(missing.map((id) => getUser(id).then((u): [string, User | null] => [id, u]).catch((): [string, User | null] => [id, null]))).then((entries) =>
       setFarmers((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
     );
   }, [data.rows, farmers]);
@@ -124,7 +147,7 @@ export default function ServiceRequests() {
   const closeDetail = useCallback(() => setDetailId(null), []);
   const closeAction = useCallback(() => setAction(null), []);
 
-  const agentName = useCallback((id) => {
+  const agentName = useCallback((id: string | null) => {
     if (!id) return null;
     const a = agents.find((x) => x.id === id);
     return a ? a.full_name || a.email : 'Agent';
@@ -139,12 +162,12 @@ export default function ServiceRequests() {
     });
   }, [data.rows, search, farmers]);
 
-  const setFilter = (k, v) => {
+  const setFilter = <K extends keyof Filters>(k: K, v: Filters[K]) => {
     setFilters((f) => ({ ...f, [k]: v }));
     setPage(1);
   };
 
-  const changeType = (t) => {
+  const changeType = (t: UiServiceType) => {
     setType(t);
     setPage(1);
   };
@@ -154,7 +177,7 @@ export default function ServiceRequests() {
     loadCounts();
   };
 
-  const notifyFarmer = async (req, kind, values) => {
+  const notifyFarmer = async (req: ServiceRequest, kind: AdminAction, values: ActionValues) => {
     const make = FARMER_MESSAGES[kind];
     if (!make || !req.farmer_id) return;
     try {
@@ -164,14 +187,15 @@ export default function ServiceRequests() {
     }
   };
 
-  const runAction = async (values) => {
+  const runAction = async (values: ActionValues) => {
+    if (!action) return;
     const { type: kind, request: req } = action;
     const uiKind = req.service_type === 'other' ? 'property_evaluation' : req.service_type;
     const notes = values.notes.trim();
     try {
       switch (kind) {
         case 'approve': {
-          const body = {};
+          const body: ApprovalInput = {};
           if (values.scheduled_date) body.scheduled_date = values.scheduled_date;
           if (values.cost_estimate !== '') body.cost_estimate = Number(values.cost_estimate);
           if (notes) body.notes = notes;
@@ -211,11 +235,11 @@ export default function ServiceRequests() {
       setDetailId(null);
       refresh();
     } catch (e) {
-      toast.error(e.message || 'Action failed');
+      toast.error((e as ApiError).message || 'Action failed');
     }
   };
 
-  const actionButtons = (req, size = 'sm') => {
+  const actionButtons = (req: ServiceRequest, size: 'sm' | 'md' = 'sm'): ReactNode[] => {
     const allowed = allowedActions(req);
     return ACTIONS.filter((a) => allowed[a.id]).map((a) => (
       <Button
@@ -234,7 +258,7 @@ export default function ServiceRequests() {
     ));
   };
 
-  const totalPending = Object.values(pendingCounts).reduce((s, n) => s + (n || 0), 0);
+  const totalPending = Object.values(pendingCounts).reduce<number>((s, n) => s + (n || 0), 0);
   const tabs = SERVICE_TYPES.map((t) => ({ id: t.id, label: t.label, count: counts[t.id] }));
   const { pagination } = data;
 

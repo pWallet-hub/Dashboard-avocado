@@ -1,10 +1,35 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Field, inputClass } from '../Ui/kit';
 import { RWANDA_PROVINCES } from '../../utils/rwanda';
-import { canonicalDistrict, loadRwanda, makeLookups, matchName, provinceOfDistrict } from '../../utils/rwandaLocations';
+import { canonicalDistrict, loadRwanda, makeLookups, matchName, provinceOfDistrict, type RwandaModule } from '../../utils/rwandaLocations';
 
-const LEVELS = ['province', 'district', 'sector', 'cell', 'village'];
-const LABELS = { province: 'Province', district: 'District', sector: 'Sector', cell: 'Cell', village: 'Village' };
+export type LocationLevel = 'province' | 'district' | 'sector' | 'cell' | 'village';
+
+/** The picked place. Callers may keep extra keys alongside (e.g. farm_name); they are passed back unchanged. */
+export interface LocationValue {
+  province?: string | null;
+  district?: string | null;
+  sector?: string | null;
+  cell?: string | null;
+  village?: string | null;
+}
+
+export interface LocationPickerProps<V extends LocationValue = LocationValue> {
+  value?: V;
+  /** Gets `value` with the changed level set and the levels below it cleared to ''. */
+  onChange?: (value: V) => void;
+  depth?: LocationLevel;
+  /** Levels down to this one are marked required; 'none' marks none. */
+  required?: LocationLevel | 'none';
+  columns?: 1 | 2 | 3;
+  disabled?: boolean;
+  errors?: Partial<Record<LocationLevel, string | undefined>>;
+  idPrefix?: string;
+  labelPrefix?: string;
+}
+
+const LEVELS: LocationLevel[] = ['province', 'district', 'sector', 'cell', 'village'];
+const LABELS: Record<LocationLevel, string> = { province: 'Province', district: 'District', sector: 'Sector', cell: 'Cell', village: 'Village' };
 
 /**
  * Cascading Rwanda location dropdowns, from the official list (rwanda package).
@@ -21,13 +46,16 @@ const LABELS = { province: 'Province', district: 'District', sector: 'Sector', c
  *  - errors:   { district: 'message', … } shown under each field
  *  - labelPrefix: e.g. 'Farm' → 'Farm province', 'Farm district', …
  */
-export default function LocationPicker({ value = {}, onChange, depth = 'village', required = 'district', columns = 2, disabled, errors = {}, idPrefix = 'loc', labelPrefix = '' }) {
-  const [rw, setRw] = useState(null);
+export default function LocationPicker<V extends LocationValue = LocationValue>({
+  // An empty value has none of V's keys; the merge in set() only adds location levels.
+  value = {} as V, onChange, depth = 'village', required = 'district', columns = 2, disabled, errors = {}, idPrefix = 'loc', labelPrefix = '',
+}: LocationPickerProps<V>) {
+  const [rw, setRw] = useState<RwandaModule | null>(null);
   const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     let live = true;
-    loadRwanda().then((m) => live && setRw(m)).catch(() => live && setLoadError(true));
+    loadRwanda().then((m) => { if (live) setRw(m); }).catch(() => { if (live) setLoadError(true); });
     return () => {
       live = false;
     };
@@ -35,11 +63,11 @@ export default function LocationPicker({ value = {}, onChange, depth = 'village'
 
   const lookups = useMemo(() => (rw ? makeLookups(rw) : null), [rw]);
   const shown = LEVELS.slice(0, LEVELS.indexOf(depth) + 1);
-  const requiredLevels = LEVELS.slice(0, LEVELS.indexOf(required) + 1);
+  const requiredLevels = LEVELS.slice(0, (LEVELS as string[]).indexOf(required) + 1);
 
   // Snap hand-typed legacy values to the official spelling once the list is loaded.
   const v = useMemo(() => {
-    const out = { ...value };
+    const out: LocationValue = { ...value };
     const d = canonicalDistrict(out.district);
     if (d) {
       out.district = d;
@@ -53,7 +81,7 @@ export default function LocationPicker({ value = {}, onChange, depth = 'village'
     return out;
   }, [value, lookups]);
 
-  const options = {
+  const options: Record<LocationLevel, string[]> = {
     province: RWANDA_PROVINCES,
     district: lookups ? lookups.districts(v.province) : [],
     sector: lookups && v.district ? lookups.sectors(v.district) : [],
@@ -61,8 +89,8 @@ export default function LocationPicker({ value = {}, onChange, depth = 'village'
     village: lookups && v.cell ? lookups.villages(v.district, v.sector, v.cell) : [],
   };
 
-  const set = (level, val) => {
-    const next = { ...v, [level]: val };
+  const set = (level: LocationLevel, val: string) => {
+    const next: LocationValue = { ...v, [level]: val };
     LEVELS.slice(LEVELS.indexOf(level) + 1).forEach((l) => {
       next[l] = '';
     });
@@ -79,7 +107,8 @@ export default function LocationPicker({ value = {}, onChange, depth = 'village'
         const parent = i === 0 ? true : Boolean(v[shown[i - 1]]);
         const list = parent ? options[level] : [];
         // Keep a legacy value that is not in the official list visible rather than silently dropping it.
-        const extra = v[level] && !list.includes(v[level]) ? [v[level]] : [];
+        const current = v[level];
+        const extra = current && !list.includes(current) ? [current] : [];
         return (
           <Field key={level} label={labelPrefix ? `${labelPrefix} ${LABELS[level].toLowerCase()}` : LABELS[level]} required={requiredLevels.includes(level)}>
             <select

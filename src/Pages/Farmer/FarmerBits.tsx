@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ChangeEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, ImagePlus, X } from 'lucide-react';
 import { Card, Button } from '../../components/Ui/kit';
@@ -10,12 +10,21 @@ const MAX_BYTES = 5 * 1024 * 1024;
  * Image picker with previews. Validates type/size before handing files back.
  * `files` is an array of File; `onChange(files)`; `onError(message)`.
  */
-export function PhotoPicker({ files, onChange, onError, max = 5, label = 'Add photos', disabled }) {
-  const inputRef = useRef(null);
+interface PhotoPickerProps {
+  files: File[];
+  onChange: (files: File[]) => void;
+  onError?: (message: string) => void;
+  max?: number;
+  label?: string;
+  disabled?: boolean;
+}
+
+export function PhotoPicker({ files, onChange, onError, max = 5, label = 'Add photos', disabled }: PhotoPickerProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
   const previews = useMemo(() => files.map((f) => ({ file: f, url: URL.createObjectURL(f) })), [files]);
   useEffect(() => () => previews.forEach((p) => URL.revokeObjectURL(p.url)), [previews]);
 
-  const pick = (e) => {
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
     const chosen = Array.from(e.target.files || []);
     e.target.value = '';
     const bad = chosen.find((f) => !ACCEPTED.includes(f.type) || f.size > MAX_BYTES);
@@ -63,7 +72,14 @@ export function PhotoPicker({ files, onChange, onError, max = 5, label = 'Add ph
 }
 
 /** Confirmation shown after a service request is submitted. */
-export function RequestSubmitted({ title, request, children, onAnother }) {
+interface RequestSubmittedProps {
+  title: ReactNode;
+  request?: { request_number?: string | null } | null;
+  children?: ReactNode;
+  onAnother?: () => void;
+}
+
+export function RequestSubmitted({ title, request, children, onAnother }: RequestSubmittedProps) {
   return (
     <Card>
       <div className="flex flex-col items-center px-4 py-8 text-center">

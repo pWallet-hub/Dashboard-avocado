@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   LandPlot, Plus, Pencil, Archive, MapPin, Trees, Ruler, Sprout, CalendarCheck, ShieldCheck, MapPinOff, Info, PackageCheck, RefreshCw,
@@ -6,8 +6,8 @@ import {
 import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, Spinner, Dialog, ErrorState } from '../../components/Ui/kit';
 import LandEditor from '../../components/Map/LandEditor';
 import LocationPicker from '../../components/Location/LocationPicker';
-import { listMyFarms, addMyFarm, updateFarm, archiveFarm } from '../../services/farmsService';
-import { getFarmerInformation } from '../../services/farmer-information';
+import { listMyFarms, addMyFarm, updateFarm, archiveFarm, type FarmInput, type FarmLocation, type MyFarm as MyFarmRecord } from '../../services/farmsService';
+import { getFarmerInformation, type FarmerInformation, type FarmerProfile } from '../../services/farmer-information';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import { farmLocationFromProfile } from './farmerShared';
@@ -16,9 +16,20 @@ const VARIETIES = ['Hass', 'Fuerte', 'Bacon', 'Zutano', 'Ettinger', 'Local'];
 const IRRIGATION = ['None (rain-fed)', 'Drip irrigation', 'Sprinkler', 'Furrow', 'Manual watering'];
 const THIS_YEAR = new Date().getFullYear();
 
-const place = (loc) => [loc?.village, loc?.cell, loc?.sector, loc?.district].filter(Boolean).join(', ') || 'Location not set';
+const place = (loc: FarmLocation | null | undefined) => [loc?.village, loc?.cell, loc?.sector, loc?.district].filter(Boolean).join(', ') || 'Location not set';
 
-const emptyForm = (loc = {}, variety) => ({
+/** The add / edit dialog's fields (numbers stay as typed text until saved). */
+interface FarmFormValues {
+  farm_name: string;
+  location: FarmLocation;
+  tree_count: number | string;
+  farm_size: number | string;
+  varieties: string[];
+  planting_year: number | string;
+  irrigation_system: string;
+}
+
+const emptyForm = (loc: FarmLocation = {}, variety?: string | null): FarmFormValues => ({
   farm_name: '', location: { province: '', district: '', sector: '', cell: '', village: '', ...loc },
   tree_count: '', farm_size: '', varieties: variety ? [variety] : ['Hass'], planting_year: '', irrigation_system: '',
 });
@@ -30,12 +41,12 @@ const emptyForm = (loc = {}, variety) => ({
 export default function MyFarm() {
   const toast = useToast();
   const confirm = useConfirm();
-  const [farms, setFarms] = useState(null);
-  const [error, setError] = useState(null);
-  const [profile, setProfile] = useState(null);
+  const [farms, setFarms] = useState<MyFarmRecord[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<Partial<FarmerProfile> | null>(null);
   const [selected, setSelected] = useState('');
-  const [form, setForm] = useState(null); // { id?, values }
-  const [formErrors, setFormErrors] = useState({});
+  const [form, setForm] = useState<{ id?: string; values: FarmFormValues } | null>(null);
+  const [formErrors, setFormErrors] = useState<Record<string, string | undefined>>({});
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -45,7 +56,7 @@ export default function MyFarm() {
       setFarms(list);
       setSelected((cur) => (list.some((f) => f.id === cur) ? cur : list[0]?.id || ''));
     } catch (e) {
-      setError(e.message);
+      setError((e as Error).message);
       setFarms([]);
     }
   }, []);
@@ -53,7 +64,8 @@ export default function MyFarm() {
   useEffect(() => {
     load();
     getFarmerInformation()
-      .then((r) => setProfile((r?.data || r)?.farmer_profile || null))
+      // Older API versions sent the record without the envelope.
+      .then((r) => setProfile(((r?.data || r) as Partial<FarmerInformation> | undefined)?.farmer_profile || null))
       .catch(() => setProfile(null));
   }, [load]);
 
@@ -64,7 +76,7 @@ export default function MyFarm() {
     setForm({ values: { ...emptyForm(base, profile?.avocado_type), farm_name: farms?.length ? `Farm ${farms.length + 1}` : 'My farm' } });
   };
 
-  const openEdit = (f) => {
+  const openEdit = (f: MyFarmRecord) => {
     setFormErrors({});
     setForm({
       id: f.id,
@@ -80,15 +92,18 @@ export default function MyFarm() {
     });
   };
 
-  const setValue = (k, v) => {
-    setForm((f) => ({ ...f, values: { ...f.values, [k]: v } }));
+  const setValue = <K extends keyof FarmFormValues>(k: K, v: FarmFormValues[K]) => {
+    // Only called from the dialog, which is open only while `form` is set.
+    setForm((f) => (f ? { ...f, values: { ...f.values, [k]: v } } : f));
     setFormErrors((e) => ({ ...e, [k]: undefined }));
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The form is rendered only while `form` is set.
+    if (!form) return;
     const v = form.values;
-    const errs = {};
+    const errs: Record<string, string> = {};
     if (!v.farm_name.trim()) errs.farm_name = 'Give the farm a name';
     if (!v.location.district) errs.district = 'Choose the district';
     if (v.tree_count !== '' && (!Number.isInteger(Number(v.tree_count)) || Number(v.tree_count) < 0)) errs.tree_count = 'Whole number';
@@ -108,11 +123,13 @@ export default function MyFarm() {
       };
       if (form.id) {
         const { farm_name, ...rest } = payload;
-        await updateFarm(form.id, {
+        // PUT /farms/:id reads farmName as well as farm_name; FarmInput only lists farm_name.
+        const update: FarmInput & { farmName: string } = {
           farmName: farm_name,
           ...rest,
           ...(v.planting_year && { planting_date: `${v.planting_year}-01-01` }),
-        });
+        };
+        await updateFarm(form.id, update);
         toast.success('Farm updated');
       } else {
         const created = await addMyFarm({ ...payload, ...(v.planting_year && { planting_year: Number(v.planting_year) }) });
@@ -122,20 +139,20 @@ export default function MyFarm() {
       setForm(null);
       load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as Error).message);
     } finally {
       setSaving(false);
     }
   };
 
-  const archive = async (f) => {
+  const archive = async (f: MyFarmRecord) => {
     if (!(await confirm(`Remove "${f.farmName}" from your farms? Its harvest records are kept.`, { confirmLabel: 'Remove farm' }))) return;
     try {
       await archiveFarm(f.id);
       toast.success('Farm removed');
       load();
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     }
   };
 
@@ -239,7 +256,7 @@ export default function MyFarm() {
         </>
       )}
 
-      {form && (
+      {form && v && (
         <Dialog
           title={form.id ? 'Edit farm' : 'Add a farm'}
           subtitle={form.id ? undefined : 'Only the name and district are required.'}

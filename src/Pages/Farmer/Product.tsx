@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Package, ArrowLeft, ShoppingCart, Minus, Plus } from 'lucide-react';
-import { getProductById } from '../../services/productsService';
+import { getProductById, type Product as ProductRecord } from '../../services/productsService';
 import { addCartItem } from '../../services/cartService';
 import { useToast } from '../../components/Ui/Toast';
 import { Page, PageHeader, Card, Badge, Button, EmptyState, ErrorState, Spinner } from '../../components/Ui/kit';
@@ -12,9 +12,9 @@ export default function Product() {
   const toast = useToast();
   const [params] = useSearchParams();
   const id = params.get('id');
-  const [product, setProduct] = useState(null);
+  const [product, setProduct] = useState<ProductRecord | null>(null);
   const [loading, setLoading] = useState(Boolean(id));
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [activeImage, setActiveImage] = useState(0);
   const [qty, setQty] = useState(1);
   const [adding, setAdding] = useState(false);
@@ -46,6 +46,8 @@ export default function Product() {
       toast.error(`Choose a quantity between 1 and ${stock}`);
       return;
     }
+    // Unreachable without a product: stock is then 0 and the check above returns.
+    if (!product) return;
     setAdding(true);
     try {
       await addCartItem(product.id, qty);

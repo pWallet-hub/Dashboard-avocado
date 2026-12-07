@@ -6,7 +6,26 @@ import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Table, Td, E
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import { ALL_DISTRICTS } from '../../utils/rwanda';
-import { getActivationSummary, listActivationFarmers, sendActivationInvites, getInviteStatus } from '../../services/activationService';
+import {
+  getActivationSummary, listActivationFarmers, sendActivationInvites, getInviteStatus,
+  type ActivationFarmer, type ActivationFilters, type ActivationPagination, type ActivationSummary, type InviteJob, type InviteRequest,
+} from '../../services/activationService';
+
+interface FarmerActivationProps {
+  role?: string;
+}
+
+/** Filter inputs; '' means any (dropped before the request). */
+interface FarmerFilters {
+  status: string;
+  has_phone: string;
+  district: string;
+  search: string;
+  page: number;
+}
+
+/** A job from the server, or the placeholder shown right after starting one. */
+type JobProgress = Pick<InviteJob, 'total' | 'sent' | 'failed' | 'done'> & Partial<InviteJob>;
 
 const STATUS_TABS = [
   { value: 'pending', label: 'Not activated' },
@@ -20,19 +39,19 @@ const STATUS_TABS = [
  * code sent to their phone. Farmers without a usable phone are listed so an
  * agent can add their number (Manage Growers / My Farmers).
  */
-export default function FarmerActivation({ role }) {
+export default function FarmerActivation({ role }: FarmerActivationProps) {
   const toast = useToast();
   const confirm = useConfirm();
   const [params, setParams] = useSearchParams();
   const batchId = params.get('batch_id') || '';
-  const [filters, setFilters] = useState({ status: 'pending', has_phone: '', district: '', search: '', page: 1 });
-  const [summary, setSummary] = useState(null);
-  const [list, setList] = useState(null);
+  const [filters, setFilters] = useState<FarmerFilters>({ status: 'pending', has_phone: '', district: '', search: '', page: 1 });
+  const [summary, setSummary] = useState<ActivationSummary | null>(null);
+  const [list, setList] = useState<{ data: ActivationFarmer[]; pagination: ActivationPagination } | null>(null);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
-  const [job, setJob] = useState(null);
-  const [selected, setSelected] = useState(() => new Set());
-  const [editing, setEditing] = useState(null);
+  const [job, setJob] = useState<JobProgress | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [editing, setEditing] = useState<ActivationFarmer | null>(null);
 
   const scope = { batch_id: batchId, district: filters.district };
 
@@ -41,13 +60,14 @@ export default function FarmerActivation({ role }) {
     try {
       const [s, l] = await Promise.all([
         getActivationSummary({ batch_id: batchId, district: filters.district, search: filters.search }),
-        listActivationFarmers({ ...filters, batch_id: batchId, limit: 25 }),
+        // '' filter values are dropped by the service, so the string inputs fit.
+        listActivationFarmers({ ...filters, batch_id: batchId, limit: 25 } as ActivationFilters),
       ]);
       setSummary(s);
       setList(l);
       if (s.invite_job) setJob(s.invite_job);
     } catch (e) {
-      setError(e.message);
+      setError((e as Error).message);
     }
   }, [batchId, filters]);
 
@@ -69,7 +89,7 @@ export default function FarmerActivation({ role }) {
     return () => clearInterval(t);
   }, [job, load, toast]);
 
-  const invite = async (body, who) => {
+  const invite = async (body: InviteRequest, who: string) => {
     setSending(true);
     try {
       const dry = await sendActivationInvites({ ...body, dry_run: true });
@@ -90,20 +110,20 @@ export default function FarmerActivation({ role }) {
       setJob(r.job || { total: r.recipients, sent: 0, failed: 0, done: false });
       toast.success(`Sending ${r.recipients} invitations…`);
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setSending(false);
     }
   };
 
-  const set = (patch) => { setSelected(new Set()); setFilters((f) => ({ ...f, page: 1, ...patch })); };
+  const set = (patch: Partial<FarmerFilters>) => { setSelected(new Set()); setFilters((f) => ({ ...f, page: 1, ...patch })); };
   const selectable = (list?.data || []).filter((f) => f.can_activate);
-  const toggleMany = (rows, on) => setSelected((cur) => {
+  const toggleMany = (rows: ActivationFarmer[], on: boolean) => setSelected((cur) => {
     const next = new Set(cur);
     rows.forEach((r) => (on ? next.add(r.id) : next.delete(r.id)));
     return next;
   });
-  const jobRunning = job && !job.done;
+  const jobRunning = Boolean(job && !job.done);
 
   return (
     <Page>
@@ -230,7 +250,7 @@ export default function FarmerActivation({ role }) {
                 <button className="text-slate-600 hover:text-slate-900" onClick={() => setSelected(new Set())}>Clear selection</button>
               </div>
             )}
-            <Pagination page={list.pagination.page} totalPages={list.pagination.totalPages} total={list.pagination.total} onChange={(page) => setFilters((f) => ({ ...f, page }))} />
+            <Pagination page={list.pagination.page} totalPages={list.pagination.totalPages} total={list.pagination.total} onChange={(page: number) => setFilters((f) => ({ ...f, page }))} />
           </Card>
 
           <p className="text-xs text-slate-500">

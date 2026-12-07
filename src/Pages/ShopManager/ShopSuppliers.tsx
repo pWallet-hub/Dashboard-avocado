@@ -1,22 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Truck, Search, Eye, Star, RefreshCw, Plus, Pencil, Trash2, Info } from 'lucide-react';
 import {
   listSuppliersPage, getSupplierById, getSupplierEvaluations, createSupplierEvaluation, getSupplierHistory,
   createSupplier, updateSupplier, deleteSupplier,
+  type Supplier, type SupplierCategory, type SupplierStatus, type SupplierEvaluation, type SupplierEvaluationInput,
+  type SupplierHistory, type SupplierInput,
 } from '../../services/marketStorageService';
+import type { Pagination as PageMeta } from '../../services/usersService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog,
-  Pagination, Badge, Tabs, StatGrid, StatCard,
+  Pagination, Badge, Tabs, StatGrid, StatCard, type Tone,
 } from '../../components/Ui/kit';
 import { rwf, num, fmtDate, humanize, errMsg } from './shopCommon';
 
 const PAGE_SIZE = 15;
-const CATEGORIES = ['seeds_supplier', 'fertilizer_supplier', 'equipment_supplier', 'produce_buyer', 'input_distributor', 'logistics_provider', 'financial_services', 'other'];
-const STATUSES = ['active', 'inactive', 'pending_approval', 'suspended'];
-const STATUS_TONE = { active: 'brand', inactive: 'slate', pending_approval: 'amber', suspended: 'rose' };
-const SCORES = [
+const CATEGORIES: SupplierCategory[] = ['seeds_supplier', 'fertilizer_supplier', 'equipment_supplier', 'produce_buyer', 'input_distributor', 'logistics_provider', 'financial_services', 'other'];
+const STATUSES: SupplierStatus[] = ['active', 'inactive', 'pending_approval', 'suspended'];
+const STATUS_TONE: Record<SupplierStatus, Tone> = { active: 'brand', inactive: 'slate', pending_approval: 'amber', suspended: 'rose' };
+type ScoreKey = 'overall_score' | 'quality_score' | 'delivery_score' | 'price_score' | 'service_score';
+const SCORES: [ScoreKey, string][] = [
   ['overall_score', 'Overall'],
   ['quality_score', 'Product quality'],
   ['delivery_score', 'Delivery'],
@@ -27,14 +31,20 @@ const SCORES = [
 const SUPPLIER_WRITE_ROLES = ['admin', 'shop_manager'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const Stars = ({ value }) => (
+const Stars = ({ value }: { value: number | null | undefined }) => (
   <span className="inline-flex items-center gap-1 text-sm text-slate-700" aria-label={`Rated ${Number(value || 0).toFixed(1)} of 5`}>
-    <Star className={`h-4 w-4 ${value > 0 ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
-    {value > 0 ? Number(value).toFixed(1) : '—'}
+    <Star className={`h-4 w-4 ${(value ?? 0) > 0 ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
+    {(value ?? 0) > 0 ? Number(value).toFixed(1) : '—'}
   </span>
 );
 
-const ScorePicker = ({ label, value, onChange }) => (
+interface ScorePickerProps {
+  label: string;
+  value: number;
+  onChange: (n: number) => void;
+}
+
+const ScorePicker = ({ label, value, onChange }: ScorePickerProps) => (
   <div className="flex items-center justify-between gap-3">
     <span className="text-sm text-slate-700">{label}</span>
     <div className="flex gap-1" role="radiogroup" aria-label={label}>
@@ -48,29 +58,56 @@ const ScorePicker = ({ label, value, onChange }) => (
   </div>
 );
 
-const emptySupplier = () => ({ name: '', category: 'input_distributor', contact_person: '', email: '', phone: '', city: '', province: '', website: '', payment_terms: '', notes: '', status: 'active' });
-const emptyEval = () => ({ overall_score: 0, quality_score: 0, delivery_score: 0, price_score: 0, service_score: 0, notes: '' });
+interface SupplierForm {
+  name: string;
+  category: SupplierCategory;
+  contact_person: string;
+  email: string;
+  phone: string;
+  city: string;
+  province: string;
+  website: string;
+  payment_terms: string;
+  notes: string;
+  status: SupplierStatus;
+}
+
+type EvalForm = Record<ScoreKey, number> & { notes: string };
+
+type DetailState =
+  | { supplier: Supplier; loading: true; error?: undefined }
+  | { supplier: Supplier; loading: false; error: string }
+  | { supplier: Supplier; loading: false; error?: undefined; evaluations: SupplierEvaluation[]; history: SupplierHistory };
+
+type DetailTab = 'overview' | 'products' | 'history' | 'evaluations';
+type InputEvent = ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>;
+
+/** Supplier.address is free-form JSON; read one text field from it. */
+const addr = (s: Supplier, k: string): string | undefined => s.address?.[k] as string | undefined;
+
+const emptySupplier = (): SupplierForm => ({ name: '', category: 'input_distributor', contact_person: '', email: '', phone: '', city: '', province: '', website: '', payment_terms: '', notes: '', status: 'active' });
+const emptyEval = (): EvalForm => ({ overall_score: 0, quality_score: 0, delivery_score: 0, price_score: 0, service_score: 0, notes: '' });
 
 const ShopSuppliers = () => {
   const toast = useToast();
   const confirm = useConfirm();
-  const canWrite = SUPPLIER_WRITE_ROLES.includes(localStorage.getItem('role'));
+  const canWrite = SUPPLIER_WRITE_ROLES.includes(localStorage.getItem('role') ?? '');
   const isAdmin = localStorage.getItem('role') === 'admin';
 
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [rows, setRows] = useState<Supplier[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageMeta>>({});
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState({ category: '', status: '' });
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [detail, setDetail] = useState(null); // { supplier, evaluations, history, loading, error }
-  const [tab, setTab] = useState('overview');
-  const [evalForm, setEvalForm] = useState(emptyEval);
+  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<DetailState | null>(null);
+  const [tab, setTab] = useState<DetailTab>('overview');
+  const [evalForm, setEvalForm] = useState<EvalForm>(emptyEval);
   const [evaluating, setEvaluating] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(emptySupplier);
+  const [editing, setEditing] = useState<'new' | Supplier | null>(null);
+  const [form, setForm] = useState<SupplierForm>(emptySupplier);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -96,7 +133,7 @@ const ShopSuppliers = () => {
   }, [page, query, filters]);
   useEffect(() => { load(); }, [load]);
 
-  const openDetail = async (s, keepTab = false) => {
+  const openDetail = async (s: Supplier, keepTab = false) => {
     if (!keepTab) setTab('overview');
     setDetail({ supplier: s, loading: true });
     try {
@@ -109,12 +146,13 @@ const ShopSuppliers = () => {
     }
   };
 
-  const submitEvaluation = async (e) => {
+  const submitEvaluation = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!detail) return;
     if (!evalForm.overall_score) return toast.error('Give an overall score from 1 to 5 stars');
     setEvaluating(true);
     try {
-      const payload = { overall_score: evalForm.overall_score, notes: evalForm.notes.trim() || undefined };
+      const payload: SupplierEvaluationInput = { overall_score: evalForm.overall_score, notes: evalForm.notes.trim() || undefined };
       SCORES.slice(1).forEach(([k]) => { if (evalForm[k]) payload[k] = evalForm[k]; });
       await createSupplierEvaluation(detail.supplier.id, payload);
       toast.success('Evaluation submitted');
@@ -128,34 +166,34 @@ const ShopSuppliers = () => {
     }
   };
 
-  const openEdit = (s) => {
+  const openEdit = (s: 'new' | Supplier) => {
     setForm(s === 'new' ? emptySupplier() : {
       name: s.name || '', category: s.category || 'other', contact_person: s.contact_person || '', email: s.email || '', phone: s.phone || '',
-      city: s.address?.city || '', province: s.address?.province || '', website: s.website || '', payment_terms: s.payment_terms || '',
+      city: addr(s, 'city') || '', province: addr(s, 'province') || '', website: s.website || '', payment_terms: s.payment_terms || '',
       notes: s.notes || '', status: s.status || 'active',
     });
     setEditing(s);
   };
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k: keyof SupplierForm) => (e: InputEvent) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const saveSupplier = async (e) => {
+  const saveSupplier = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (form.name.trim().length < 2) return toast.error('Enter the supplier name');
     if (!form.contact_person.trim()) return toast.error('Enter a contact person');
     if (!EMAIL_RE.test(form.email.trim())) return toast.error('Enter a valid email address');
     if (form.phone.trim().length < 9) return toast.error('Enter a valid phone number');
-    const payload = {
+    const payload: SupplierInput = {
       name: form.name.trim(), category: form.category, contact_person: form.contact_person.trim(), email: form.email.trim(),
       phone: form.phone.trim(), website: form.website.trim() || null, payment_terms: form.payment_terms.trim() || null,
       notes: form.notes.trim() || null,
       // New suppliers from shop managers start as pending approval; only admins set status.
       ...(isAdmin ? { status: form.status } : {}),
-      address: { ...(editing !== 'new' ? editing.address : {}), city: form.city.trim(), province: form.province.trim(), country: 'Rwanda' },
+      address: { ...(editing && editing !== 'new' ? editing.address : {}), city: form.city.trim(), province: form.province.trim(), country: 'Rwanda' },
     };
     setSaving(true);
     try {
       if (editing === 'new') await createSupplier(payload);
-      else await updateSupplier(editing.id, payload);
+      else if (editing) await updateSupplier(editing.id, payload);
       toast.success(editing === 'new' ? 'Supplier added' : 'Supplier updated');
       setEditing(null);
       load();
@@ -166,7 +204,7 @@ const ShopSuppliers = () => {
     }
   };
 
-  const remove = async (s) => {
+  const remove = async (s: Supplier) => {
     if (!(await confirm(`Delete supplier "${s.name}"? This cannot be undone.`, { confirmLabel: 'Delete supplier' }))) return;
     try {
       await deleteSupplier(s.id);
@@ -179,6 +217,8 @@ const ShopSuppliers = () => {
 
   const filtered = query || filters.category || filters.status;
   const sup = detail?.supplier;
+  const evaluations = detail && 'evaluations' in detail ? detail.evaluations : [];
+  const history = detail && 'history' in detail ? detail.history : undefined;
 
   return (
     <Page>
@@ -241,24 +281,24 @@ const ShopSuppliers = () => {
         )}
       </Card>
 
-      {detail && (
+      {detail && sup && (
         <Dialog title={sup.name} subtitle={humanize(sup.category)} size="xl" onClose={() => { setDetail(null); setEvalForm(emptyEval()); }}>
           {detail.loading ? <Spinner /> : detail.error ? <ErrorState message={detail.error} onRetry={() => openDetail(sup)} /> : (
             <div className="space-y-5">
               <Tabs value={tab} onChange={setTab} tabs={[
                 { id: 'overview', label: 'Overview' },
                 { id: 'products', label: 'Products', count: sup.products?.length || 0 },
-                { id: 'history', label: 'Purchase orders', count: detail.history?.purchase_orders?.length || 0 },
-                { id: 'evaluations', label: 'Evaluations', count: detail.evaluations.length },
+                { id: 'history', label: 'Purchase orders', count: history?.purchase_orders?.length || 0 },
+                { id: 'evaluations', label: 'Evaluations', count: evaluations.length },
               ]} />
 
               {tab === 'overview' && (
                 <div className="space-y-5">
                   <StatGrid>
                     <StatCard label="Rating" value={sup.rating > 0 ? `${Number(sup.rating).toFixed(1)} / 5` : 'Not rated'} />
-                    <StatCard label="Evaluations" value={num(detail.evaluations.length)} tone="slate" />
-                    <StatCard label="Received POs" value={num(detail.history?.total_orders)} tone="blue" />
-                    <StatCard label="Received value" value={rwf(detail.history?.total_value)} tone="slate" />
+                    <StatCard label="Evaluations" value={num(evaluations.length)} tone="slate" />
+                    <StatCard label="Received POs" value={num(history?.total_orders)} tone="blue" />
+                    <StatCard label="Received value" value={rwf(history?.total_value)} tone="slate" />
                   </StatGrid>
                   <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
                     {[
@@ -279,9 +319,9 @@ const ShopSuppliers = () => {
                 </Table>
               ) : <EmptyState title="No products listed for this supplier" />)}
 
-              {tab === 'history' && (detail.history?.purchase_orders?.length ? (
+              {tab === 'history' && (history?.purchase_orders?.length ? (
                 <Table head={['PO number', 'Date', 'Status', 'Amount']}>
-                  {detail.history.purchase_orders.map((po) => (
+                  {history.purchase_orders.map((po) => (
                     <tr key={po.id}><Td className="font-medium text-slate-900">{po.po_number}</Td><Td>{fmtDate(po.order_date)}</Td><Td><Badge>{humanize(po.status)}</Badge></Td><Td>{rwf(po.total_amount)}</Td></tr>
                   ))}
                 </Table>
@@ -298,7 +338,7 @@ const ShopSuppliers = () => {
                     <Button type="submit" loading={evaluating} disabled={!evalForm.overall_score}>Submit evaluation</Button>
                   </form>
                   <div className="space-y-3">
-                    {detail.evaluations.length === 0 ? <EmptyState icon={Star} title="No evaluations yet" /> : detail.evaluations.map((ev) => (
+                    {evaluations.length === 0 ? <EmptyState icon={Star} title="No evaluations yet" /> : evaluations.map((ev) => (
                       <div key={ev.id} className="rounded-xl border border-slate-200 p-4 text-sm">
                         <div className="flex items-center justify-between gap-2">
                           <Stars value={ev.overall_score} />

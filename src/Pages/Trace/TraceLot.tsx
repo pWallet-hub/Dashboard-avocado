@@ -1,11 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type FormEvent, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ShieldCheck, ShieldAlert, MapPin, Search, Leaf } from 'lucide-react';
-import { traceLot } from '../../services/harvestLotsService';
+import { traceLot, type LotTrace } from '../../services/harvestLotsService';
 import { GRADES, labelFor } from '../../services/marketPricesService';
 import { Button, Spinner, inputClass } from '../../components/Ui/kit';
 
-const Row = ({ label, children }) => (
+const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex justify-between gap-4 border-b border-slate-100 py-2.5 text-sm last:border-0">
     <span className="text-slate-500">{label}</span>
     <span className="text-right font-medium text-slate-900">{children}</span>
@@ -20,7 +20,7 @@ const TraceLot = () => {
   const { lotCode } = useParams();
   const navigate = useNavigate();
   const [code, setCode] = useState(lotCode || '');
-  const [lot, setLot] = useState(null);
+  const [lot, setLot] = useState<LotTrace | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -31,11 +31,11 @@ const TraceLot = () => {
     setLot(null);
     traceLot(lotCode)
       .then(setLot)
-      .catch((e) => setError(e.message))
+      .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
   }, [lotCode]);
 
-  const search = (e) => {
+  const search = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (code.trim()) navigate(`/trace/${code.trim().toUpperCase()}`);
   };

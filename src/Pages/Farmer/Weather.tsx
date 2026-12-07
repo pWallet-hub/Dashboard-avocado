@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CloudSun, Cloud, CloudRain, CloudDrizzle, CloudFog, CloudLightning, Sun, Moon, Thermometer, Droplets, Wind, Sprout,
@@ -8,9 +8,13 @@ import {
 import {
   ResponsiveContainer, LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid,
 } from 'recharts';
-import { getWeatherOverview, NORMAL_STATUS } from '../../services/weatherService';
+import {
+  getWeatherOverview, NORMAL_STATUS,
+  type Advice, type AdviceLevel, type DailyForecast, type RainfallHistory, type SoilNow, type SoilStatus,
+  type WaterBalance, type WaterBalancePart, type WeatherAlert, type WeatherOverview, type WeatherSource,
+} from '../../services/weatherService';
 import { currentPosition } from '../../services/facilitiesService';
-import { Page, PageHeader, Card, Badge, Button, Tabs, Spinner, ErrorState, inputClass } from '../../components/Ui/kit';
+import { Page, PageHeader, Card, Badge, Button, Tabs, Spinner, ErrorState, inputClass, type IconType, type TabItem, type Tone } from '../../components/Ui/kit';
 import { errMsg, formatDate } from './farmerShared';
 
 /* ───────────── helpers ───────────── */
@@ -23,7 +27,7 @@ const readSaved = () => {
     return '';
   }
 };
-const save = (id) => {
+const save = (id: string | null | undefined) => {
   try {
     window.localStorage.setItem(STORAGE_KEY, id || '');
   } catch {
@@ -31,13 +35,14 @@ const save = (id) => {
   }
 };
 
-const fmt = (n, digits = 0) => (n === null || n === undefined || Number.isNaN(Number(n)) ? '—' : Number(n).toFixed(digits).replace(/\.0+$/, ''));
-const pct = (m3) => (m3 == null ? '—' : `${Math.round(m3 * 100)}%`);
-const hourLabel = (time) => (time ? time.slice(11, 16) : '');
-const dayLabel = (date, opts = { weekday: 'short', day: 'numeric', month: 'short' }) =>
+/** Accepts anything (chart tooltips pass their raw value); non-numbers show as a dash. */
+const fmt = (n: unknown, digits = 0) => (n === null || n === undefined || Number.isNaN(Number(n)) ? '—' : Number(n).toFixed(digits).replace(/\.0+$/, ''));
+const pct = (m3: number | null | undefined) => (m3 == null ? '—' : `${Math.round(m3 * 100)}%`);
+const hourLabel = (time: string | null | undefined) => (time ? time.slice(11, 16) : '');
+const dayLabel = (date: string | null | undefined, opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' }) =>
   date ? new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, opts) : '';
 
-function weatherIcon(code, night = false) {
+function weatherIcon(code: number | null | undefined, night = false): IconType {
   if (code == null) return CloudSun;
   if (code <= 1) return night ? Moon : Sun;
   if (code === 2) return CloudSun;
@@ -48,18 +53,18 @@ function weatherIcon(code, night = false) {
   if (code >= 61) return CloudRain;
   return Cloud;
 }
-const isNight = (time) => {
+const isNight = (time: string) => {
   const h = Number(String(time).slice(11, 13));
   return h < 6 || h >= 18;
 };
 
-const LEVEL = {
+const LEVEL: Record<AdviceLevel, { label: string; tone: Tone; icon: IconType; ring: string; iconBox: string }> = {
   good: { label: 'Good', tone: 'brand', icon: CheckCircle2, ring: 'border-brand-200', iconBox: 'bg-brand-50 text-brand-700' },
   caution: { label: 'Take care', tone: 'amber', icon: AlertTriangle, ring: 'border-amber-200', iconBox: 'bg-amber-50 text-amber-700' },
   warning: { label: 'Warning', tone: 'rose', icon: AlertOctagon, ring: 'border-rose-200', iconBox: 'bg-rose-50 text-rose-700' },
 };
 
-const ADVICE_META = {
+const ADVICE_META: Record<Advice['id'], { icon: IconType; name: string }> = {
   spraying: { icon: SprayCan, name: 'Spraying' },
   irrigation: { icon: Droplet, name: 'Watering' },
   disease: { icon: Bug, name: 'Disease' },
@@ -68,7 +73,7 @@ const ADVICE_META = {
   rain: { icon: Umbrella, name: 'Heavy rain' },
 };
 
-const SOURCE_SHORT = {
+const SOURCE_SHORT: Record<string, string> = {
   'open-meteo-forecast': 'Open-Meteo forecast',
   'open-meteo-archive': 'Open-Meteo historical (ERA5)',
   'fao-56': 'FAO-56 ET0',
@@ -80,8 +85,10 @@ const COLORS = { temp: '#d97706', rain: '#2563eb', normal: '#94a3b8', et0: '#d97
 const axisProps = { tick: { fontSize: 11, fill: '#64748b' }, tickLine: false, axisLine: false };
 
 /** Small "Source: …" line that links to the Sources section. */
-const SourceTag = ({ ids }) => {
-  const list = [...new Set((Array.isArray(ids) ? ids : [ids]).filter(Boolean))];
+type SourceId = string | null | undefined;
+
+const SourceTag = ({ ids }: { ids: SourceId | SourceId[] }) => {
+  const list = [...new Set((Array.isArray(ids) ? ids : [ids]).filter((id): id is string => Boolean(id)))];
   if (!list.length) return null;
   return (
     <p className="mt-3 text-xs text-slate-400">
@@ -96,7 +103,14 @@ const SourceTag = ({ ids }) => {
   );
 };
 
-const Mini = ({ icon: Icon, label, value, hint }) => (
+interface MiniProps {
+  icon: IconType;
+  label: ReactNode;
+  value: ReactNode;
+  hint?: ReactNode;
+}
+
+const Mini = ({ icon: Icon, label, value, hint }: MiniProps) => (
   <div className="rounded-xl bg-slate-50 p-3">
     <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500"><Icon className="h-3.5 w-3.5" aria-hidden="true" />{label}</p>
     <p className="mt-1 text-lg font-semibold text-slate-900">{value}</p>
@@ -106,7 +120,7 @@ const Mini = ({ icon: Icon, label, value, hint }) => (
 
 /* ───────────── sections ───────────── */
 
-function Alerts({ alerts }) {
+function Alerts({ alerts }: { alerts: WeatherAlert[] }) {
   return (
     <section aria-label="Weather alerts" className="space-y-3">
       {alerts.map((a) => {
@@ -137,9 +151,9 @@ const MeteoRwandaNote = () => (
   </p>
 );
 
-function Today({ data }) {
-  const c = data.current || {};
-  const t = data.today || {};
+function Today({ data }: { data: WeatherOverview }) {
+  const c: Partial<NonNullable<WeatherOverview['current']>> = data.current || {};
+  const t: Partial<DailyForecast & { source: string }> = data.today || {};
   const Icon = weatherIcon(c.weather_code, c.is_day === false);
   return (
     <Card>
@@ -160,7 +174,7 @@ function Today({ data }) {
         <Mini icon={CloudRain} label="Rain today" value={`${fmt(t.rainfall_mm, 1)} mm`} hint={t.rain_probability_pct != null ? `${t.rain_probability_pct}% chance` : null} />
         <Mini icon={Droplets} label="Humidity" value={`${fmt(c.humidity_pct)}%`} />
         <Mini icon={Wind} label="Wind" value={`${fmt(c.wind_speed_kmh)} km/h`} hint={c.wind_gusts_kmh != null ? `gusts ${fmt(c.wind_gusts_kmh)} km/h` : null} />
-        <Mini icon={Sun} label="UV today" value={fmt(t.uv_index_max)} hint={t.uv_index_max >= 8 ? 'Very high — protect skin' : null} />
+        <Mini icon={Sun} label="UV today" value={fmt(t.uv_index_max)} hint={(t.uv_index_max ?? 0) >= 8 ? 'Very high — protect skin' : null} />
         <Mini icon={CloudSun} label="Sunshine" value={t.sunshine_hours != null ? `${fmt(t.sunshine_hours, 1)} h` : '—'} />
         <Mini icon={Sunrise} label="Sunrise / sunset" value={`${hourLabel(t.sunrise) || '—'} / ${hourLabel(t.sunset) || '—'}`} />
       </div>
@@ -169,7 +183,7 @@ function Today({ data }) {
   );
 }
 
-function AdviceCards({ advice }) {
+function AdviceCards({ advice }: { advice: Advice[] }) {
   return (
     <section aria-labelledby="advice-heading" className="space-y-3">
       <h2 id="advice-heading" className="text-base font-semibold text-slate-900">What to do on your farm</h2>
@@ -206,7 +220,7 @@ function AdviceCards({ advice }) {
   );
 }
 
-function Hourly({ hours, source }) {
+function Hourly({ hours, source }: { hours: NonNullable<WeatherOverview['hourly']>; source?: string }) {
   const chart = hours.map((h) => ({ t: `${dayLabel(h.time, { weekday: 'short' })} ${hourLabel(h.time)}`, temp: h.temperature_c, rain: h.rain_mm, chance: h.rain_probability_pct }));
   return (
     <div className="space-y-4">
@@ -256,7 +270,7 @@ function Hourly({ hours, source }) {
                 <CartesianGrid stroke="#f1f5f9" vertical={false} />
                 <XAxis dataKey="t" {...axisProps} interval={7} />
                 <YAxis {...axisProps} allowDecimals />
-                <Tooltip formatter={(v, n, p) => [`${fmt(v, 1)} mm (${fmt(p.payload.chance)}% chance)`, 'Rain']} />
+                <Tooltip formatter={(v, _n, p) => [`${fmt(v, 1)} mm (${fmt(p.payload.chance)}% chance)`, 'Rain']} />
                 <Bar dataKey="rain" fill={COLORS.rain} radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -268,7 +282,7 @@ function Hourly({ hours, source }) {
   );
 }
 
-function Daily({ days, source }) {
+function Daily({ days, source }: { days: NonNullable<WeatherOverview['daily']>; source?: string }) {
   const shown = days.slice(0, 14);
   const lo = Math.min(...shown.map((d) => d.temp_min_c ?? 99));
   const hi = Math.max(...shown.map((d) => d.temp_max_c ?? -99));
@@ -324,7 +338,7 @@ function Daily({ days, source }) {
   );
 }
 
-function RainVsNormal({ history, error }) {
+function RainVsNormal({ history, error }: { history: RainfallHistory | null; error?: string }) {
   if (!history) {
     return (
       <Card title="Rain compared with normal">
@@ -340,7 +354,7 @@ function RainVsNormal({ history, error }) {
     >
       <div className="grid gap-3 sm:grid-cols-3">
         {history.windows.map((w) => {
-          const meta = NORMAL_STATUS[w.status] || { label: '—', tone: 'slate' };
+          const meta: { label: string; tone: Tone } = (w.status ? NORMAL_STATUS[w.status] : undefined) || { label: '—', tone: 'slate' };
           return (
             <div key={w.days} className="rounded-xl border border-slate-200 p-3">
               <p className="text-xs font-medium text-slate-500">Last {w.days} days</p>
@@ -370,13 +384,16 @@ function RainVsNormal({ history, error }) {
   );
 }
 
-const SOIL_STATUS = {
+/** ADVICE_THRESHOLDS from the API: groups of numbers (°C, %, mm, km/h, m³/m³). */
+type Thresholds = WeatherOverview['thresholds'];
+
+const SOIL_STATUS: Record<SoilStatus, { label: string; tone: Tone; bar: string }> = {
   dry: { label: 'Dry', tone: 'amber', bar: 'bg-amber-400' },
   moist: { label: 'Moist', tone: 'brand', bar: 'bg-brand-500' },
   wet: { label: 'Wet', tone: 'blue', bar: 'bg-blue-500' },
   waterlogged: { label: 'Very wet', tone: 'rose', bar: 'bg-blue-700' },
 };
-const soilLabel = (m3, thresholds) => {
+const soilLabel = (m3: number | null | undefined, thresholds: Thresholds | undefined): SoilStatus | null => {
   if (m3 == null) return null;
   if (m3 < (thresholds?.irrigation?.drySoilM3 ?? 0.2)) return 'dry';
   if (m3 < 0.35) return 'moist';
@@ -384,7 +401,13 @@ const soilLabel = (m3, thresholds) => {
   return 'waterlogged';
 };
 
-function SoilWater({ soil, balance, thresholds }) {
+interface SoilWaterProps {
+  soil?: SoilNow | null;
+  balance?: WaterBalance;
+  thresholds?: Thresholds;
+}
+
+function SoilWater({ soil, balance, thresholds }: SoilWaterProps) {
   const layers = soil
     ? [
         { name: 'Surface (0–1 cm)', v: soil.moisture_0_1cm_m3 },
@@ -392,7 +415,7 @@ function SoilWater({ soil, balance, thresholds }) {
         { name: 'Root zone (9–27 cm)', v: soil.moisture_9_27cm_m3 },
       ]
     : [];
-  const Bal = ({ title, b }) =>
+  const Bal = ({ title, b }: { title: string; b: WaterBalancePart | null | undefined }) =>
     b ? (
       <div className="rounded-xl border border-slate-200 p-3">
         <p className="text-xs font-medium text-slate-500">{title}</p>
@@ -408,7 +431,8 @@ function SoilWater({ soil, balance, thresholds }) {
           {soil ? (
             <ul className="space-y-3">
               {layers.map((l) => {
-                const st = SOIL_STATUS[soilLabel(l.v, thresholds)];
+                const level = soilLabel(l.v, thresholds);
+                const st = level ? SOIL_STATUS[level] : undefined;
                 return (
                   <li key={l.name}>
                     <div className="flex items-center justify-between text-sm">
@@ -449,8 +473,8 @@ function SoilWater({ soil, balance, thresholds }) {
   );
 }
 
-function Sources({ sources, thresholds }) {
-  const t = thresholds || {};
+function Sources({ sources, thresholds }: { sources?: WeatherSource[]; thresholds?: Thresholds }) {
+  const t: Thresholds = thresholds || {};
   const rules = t.spray
     ? [
         `Spraying: wind below ${t.spray.maxWindKmh} km/h (gusts below ${t.spray.maxGustKmh}), not above ${t.spray.maxTempC}°C, between ${t.spray.firstHour}:00 and ${t.spray.lastHour}:00, and no rain (≥ ${t.spray.rainMm} mm or ≥ ${t.spray.rainProbabilityPct}% chance) for ${t.spray.dryHoursAfter} hours after.`,
@@ -518,14 +542,14 @@ function Sources({ sources, thresholds }) {
  */
 export default function Weather() {
   const [farmId, setFarmId] = useState(readSaved);
-  const [position, setPosition] = useState(null);
-  const [data, setData] = useState(null);
+  const [position, setPosition] = useState<{ lat: number; lng: number } | null>(null);
+  const [data, setData] = useState<WeatherOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
-  const [locError, setLocError] = useState(null);
+  const [locError, setLocError] = useState<string | null>(null);
   const [tab, setTab] = useState('hourly');
-  const [loadedAt, setLoadedAt] = useState(null);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -557,7 +581,7 @@ export default function Weather() {
     load();
   }, [load]);
 
-  const pickFarm = (id) => {
+  const pickFarm = (id: string) => {
     setPosition(null);
     setFarmId(id);
     save(id);
@@ -569,7 +593,7 @@ export default function Weather() {
     try {
       setPosition(await currentPosition());
     } catch (e) {
-      setLocError(e.message);
+      setLocError((e as Error).message);
     } finally {
       setLocating(false);
     }
@@ -582,7 +606,7 @@ export default function Weather() {
   const forecastError = data?.errors?.find((e) => e.part === 'forecast')?.message;
 
   const tabs = useMemo(
-    () => [
+    (): TabItem[] => [
       { id: 'hourly', label: 'Next 48 hours' },
       { id: 'daily', label: '14 days' },
     ],
@@ -660,10 +684,10 @@ export default function Weather() {
 
           {data.forecast_available && (
             <>
-              {data.alerts?.length > 0 ? <Alerts alerts={data.alerts} /> : null}
+              {data.alerts && data.alerts.length > 0 ? <Alerts alerts={data.alerts} /> : null}
               <Today data={data} />
               {!data.alerts?.length && <MeteoRwandaNote />}
-              {data.advice?.length > 0 && <AdviceCards advice={data.advice} />}
+              {data.advice && data.advice.length > 0 && <AdviceCards advice={data.advice} />}
 
               <Card title="Forecast" actions={<Tabs tabs={tabs} value={tab} onChange={setTab} />}>
                 {tab === 'hourly' ? <Hourly hours={data.hourly || []} source={data.hourly_source} /> : <Daily days={data.daily || []} source={data.daily_source} />}

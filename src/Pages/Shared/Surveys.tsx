@@ -4,21 +4,37 @@ import {
   ClipboardList, Users, Trees, MapPinned, Download, Search, X, Banknote, BarChart3, Table2, Upload,
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, Table, Td, EmptyState, Spinner } from '../../components/Ui/kit';
+import {
+  Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, Table, Td, EmptyState, Spinner, type IconType,
+} from '../../components/Ui/kit';
 import { useToast } from '../../components/Ui/Toast';
-import { getSurveyAnalytics, listSurveys, getSurvey, exportSurveys } from '../../services/surveysService';
+import {
+  getSurveyAnalytics, listSurveys, getSurvey, exportSurveys,
+  type LabelCount, type Survey, type SurveyAnalytics, type SurveyRate,
+} from '../../services/surveysService';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';
 import SurveyImport from './SurveyImport';
 
-const TABS = [
+type SurveyTab = 'overview' | 'records' | 'import';
+
+/** The filter bar: '' means all. */
+interface SurveyFilterState {
+  province: string;
+  district: string;
+  sex: string;
+}
+
+type SurveyList = Awaited<ReturnType<typeof listSurveys>>;
+
+const TABS: { id: SurveyTab; label: string; icon: IconType }[] = [
   { id: 'overview', label: 'Overview', icon: BarChart3 },
   { id: 'records', label: 'Records', icon: Table2 },
   { id: 'import', label: 'Import from Excel', icon: Upload },
 ];
 
-const fmt = (n, d = 0) => (n === null || n === undefined ? '—' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d }));
+const fmt = (n: number | string | null | undefined, d = 0) => (n === null || n === undefined ? '—' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d }));
 
-function RateBar({ label, rate }) {
+function RateBar({ label, rate }: { label: string; rate?: SurveyRate | null }) {
   const pct = rate?.pct ?? 0;
   return (
     <div>
@@ -33,7 +49,7 @@ function RateBar({ label, rate }) {
   );
 }
 
-function TopList({ title, items, total }) {
+function TopList({ title, items, total }: { title: string; items?: LabelCount[] | null; total: number }) {
   return (
     <Card title={title}>
       {!items?.length ? (
@@ -57,13 +73,13 @@ function TopList({ title, items, total }) {
   );
 }
 
-function Overview({ filters }) {
+function Overview({ filters }: { filters: SurveyFilterState }) {
   const toast = useToast();
-  const [a, setA] = useState(null);
+  const [a, setA] = useState<SurveyAnalytics | null>(null);
 
   useEffect(() => {
     setA(null);
-    getSurveyAnalytics(filters).then(setA).catch((e) => toast.error(e.message));
+    getSurveyAnalytics(filters).then(setA).catch((e: Error) => toast.error(e.message));
   }, [filters, toast]);
 
   if (!a) return <Spinner label="Calculating indicators…" />;
@@ -89,7 +105,7 @@ function Overview({ filters }) {
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis dataKey="district" tick={{ fontSize: 11 }} angle={-35} textAnchor="end" interval={0} />
                 <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                <Tooltip formatter={(v, n) => [fmt(v), n === 'surveys' ? 'Farmers' : 'Trees']} />
+                <Tooltip formatter={(v, n) => [fmt(v as number), n === 'surveys' ? 'Farmers' : 'Trees']} />
                 <Bar dataKey="surveys" fill="#15803d" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -144,14 +160,14 @@ function Overview({ filters }) {
   );
 }
 
-function SurveyDrawer({ id, onClose }) {
+function SurveyDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const toast = useToast();
-  const [s, setS] = useState(null);
+  const [s, setS] = useState<Survey | null>(null);
   useEffect(() => {
-    getSurvey(id).then(setS).catch((e) => toast.error(e.message));
+    getSurvey(id).then(setS).catch((e: Error) => toast.error(e.message));
   }, [id, toast]);
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -171,7 +187,7 @@ function SurveyDrawer({ id, onClose }) {
             <div className="flex flex-wrap gap-2">
               {s.farmer ? <Badge tone="brand">Account: {s.farmer.full_name}{s.farmer.credentials_claimed ? ' (activated)' : ' (not activated)'}</Badge> : <Badge tone="amber">No farmer account</Badge>}
               {s.farm?.upi && <Badge tone="blue">UPI {s.farm.upi}</Badge>}
-              {s.latitude != null && <Badge>GPS {s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</Badge>}
+              {s.latitude != null && <Badge>GPS {s.latitude.toFixed(5)}, {s.longitude?.toFixed(5)}</Badge>}
             </div>
             <div>
               <h3 className="mb-2 font-medium text-slate-900">All answers (as in the spreadsheet)</h3>
@@ -193,13 +209,13 @@ function SurveyDrawer({ id, onClose }) {
   );
 }
 
-function Records({ filters }) {
+function Records({ filters }: { filters: SurveyFilterState }) {
   const toast = useToast();
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [page, setPage] = useState(1);
-  const [res, setRes] = useState(null);
-  const [openId, setOpenId] = useState(null);
+  const [res, setRes] = useState<SurveyList | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => { setDebounced(search); setPage(1); }, 350);
@@ -208,7 +224,7 @@ function Records({ filters }) {
   useEffect(() => setPage(1), [filters]);
 
   useEffect(() => {
-    listSurveys({ ...filters, search: debounced, page, limit: 20 }).then(setRes).catch((e) => toast.error(e.message));
+    listSurveys({ ...filters, search: debounced, page, limit: 20 }).then(setRes).catch((e: Error) => toast.error(e.message));
   }, [filters, debounced, page, toast]);
 
   return (
@@ -244,7 +260,7 @@ function Records({ filters }) {
             <span className="text-slate-500">{fmt(res.pagination.total)} records</span>
             <div className="flex items-center gap-2">
               <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
-              <span className="text-slate-500">Page {page} of {Math.max(1, res.pagination.totalPages)}</span>
+              <span className="text-slate-500">Page {page} of {Math.max(1, res.pagination.totalPages as number)}</span>
               <Button variant="secondary" size="sm" disabled={!res.pagination.hasNext} onClick={() => setPage((p) => p + 1)}>Next</Button>
             </div>
           </div>
@@ -259,14 +275,18 @@ function Records({ filters }) {
  * Farmer baseline survey data: indicators, the records themselves, and the
  * Excel import. Admin + agent.
  */
-export default function Surveys({ role = 'admin' }) {
+interface SurveysProps {
+  role?: string;
+}
+
+export default function Surveys({ role = 'admin' }: SurveysProps) {
   const toast = useToast();
-  const [tab, setTab] = useState('overview');
-  const [filters, setFilters] = useState({ province: '', district: '', sex: '' });
+  const [tab, setTab] = useState<SurveyTab>('overview');
+  const [filters, setFilters] = useState<SurveyFilterState>({ province: '', district: '', sex: '' });
   const [exporting, setExporting] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const setFilter = (k, v) => setFilters((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}) }));
+  const setFilter = (k: keyof SurveyFilterState, v: string) => setFilters((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}) }));
   const districts = filters.province ? RWANDA_DISTRICTS[filters.province] : ALL_DISTRICTS;
 
   const doExport = useCallback(async () => {
@@ -274,7 +294,7 @@ export default function Surveys({ role = 'admin' }) {
     try {
       await exportSurveys(filters);
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setExporting(false);
     }

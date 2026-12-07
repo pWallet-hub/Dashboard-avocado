@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Camera, Loader2, Trash2 } from 'lucide-react';
 import { uploadSingle } from '../../services/uploadService';
 
@@ -9,18 +9,30 @@ const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp'];
  * then calls `onUpload(url)` so the parent can persist it on the profile.
  * `onUpload` may return a promise; the spinner stays until it settles.
  */
-const ProfilePictureUploader = ({ currentPicture, onUpload, onDelete, name, userId, size = 'lg', className = '' }) => {
-  const fileInputRef = useRef(null);
-  const [preview, setPreview] = useState(currentPicture || null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+export interface ProfilePictureUploaderProps {
+  currentPicture?: string | null;
+  /** Called with the uploaded file's URL; may return a promise (the spinner waits for it). */
+  onUpload?: (url: string) => unknown;
+  /** Shows the remove button when given; may return a promise. */
+  onDelete?: () => unknown;
+  name?: string | null;
+  userId?: string | null;
+  size?: 'sm' | 'lg';
+  className?: string;
+}
 
-  useEffect(() => setPreview(currentPicture || null), [currentPicture]);
+const ProfilePictureUploader = ({ currentPicture, onUpload, onDelete, name, userId, size = 'lg', className = '' }: ProfilePictureUploaderProps) => {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<string | null>(currentPicture || null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => { setPreview(currentPicture || null); }, [currentPicture]);
 
   const initial = (name || userId || 'U').trim().charAt(0).toUpperCase();
   const dims = size === 'sm' ? 'h-16 w-16 text-xl' : 'h-28 w-28 text-4xl';
 
-  const handleFileChange = async (event) => {
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
@@ -44,7 +56,7 @@ const ProfilePictureUploader = ({ currentPicture, onUpload, onDelete, name, user
       setPreview(url);
     } catch (err) {
       setPreview(previous);
-      setError(err?.message || 'Failed to upload image');
+      setError((err as Error | null)?.message || 'Failed to upload image');
     } finally {
       setBusy(false);
     }
@@ -57,7 +69,7 @@ const ProfilePictureUploader = ({ currentPicture, onUpload, onDelete, name, user
       await onDelete?.();
       setPreview(null);
     } catch (err) {
-      setError(err?.message || 'Failed to remove image');
+      setError((err as Error | null)?.message || 'Failed to remove image');
     } finally {
       setBusy(false);
     }

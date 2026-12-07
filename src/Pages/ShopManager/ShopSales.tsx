@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TrendingUp, Plus, RefreshCw, Receipt, Package, Download } from 'lucide-react';
-import { getShopCustomers } from '../../services/marketStorageService';
+import { getShopCustomers, type Customer } from '../../services/marketStorageService';
+import type { Order } from '../../services/orderService';
+import type { Product } from '../../services/productsService';
 import {
-  Page, PageHeader, Card, StatGrid, StatCard, Button, EmptyState, ErrorState, Spinner, Table, Td, Pagination, Tabs,
+  Page, PageHeader, Card, StatGrid, StatCard, Button, EmptyState, ErrorState, Spinner, Table, Td, Pagination, Tabs, type TabItem,
 } from '../../components/Ui/kit';
 import {
   useMyShop, ShopGate, fetchAllShopProducts, fetchAllShopOrders, rwf, num, fmtDateTime, humanize, errMsg,
@@ -11,7 +13,8 @@ import {
 import OrderForm from './OrderForm';
 
 const PAGE_SIZE = 15;
-const PERIODS = [
+type Period = '1' | '7' | '30' | '90' | 'all';
+const PERIODS: TabItem<Period>[] = [
   { id: '1', label: 'Today' },
   { id: '7', label: '7 days' },
   { id: '30', label: '30 days' },
@@ -20,9 +23,9 @@ const PERIODS = [
 ];
 
 /** A sale = a non-cancelled order that has been paid or delivered. */
-const isSale = (o) => !['cancelled', 'returned'].includes(o.status) && (o.payment_status === 'paid' || o.status === 'delivered');
+const isSale = (o: Order) => !['cancelled', 'returned'].includes(o.status) && (o.payment_status === 'paid' || o.status === 'delivered');
 
-const sinceFor = (period) => {
+const sinceFor = (period: Period): Date | null => {
   if (period === 'all') return null;
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -30,17 +33,17 @@ const sinceFor = (period) => {
   return d;
 };
 
-const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
 const ShopSales = () => {
   const shopState = useMyShop();
   const { shop } = shopState;
-  const [orders, setOrders] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [period, setPeriod] = useState('30');
+  const [error, setError] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period>('30');
   const [page, setPage] = useState(1);
   const [recording, setRecording] = useState(false);
 
@@ -66,7 +69,7 @@ const ShopSales = () => {
   useEffect(() => { load(); }, [load]);
 
   const ids = useMemo(() => new Set(products.map((p) => p.id)), [products]);
-  const nameOf = useCallback((o) => customers.find((c) => c.id === o.customer_id)?.name || o.shipping_address?.full_name || 'Customer', [customers]);
+  const nameOf = useCallback((o: Order) => customers.find((c) => c.id === o.customer_id)?.name || o.shipping_address?.full_name || 'Customer', [customers]);
 
   const sales = useMemo(() => {
     const since = sinceFor(period);
@@ -76,7 +79,7 @@ const ShopSales = () => {
 
   const summary = useMemo(() => {
     const revenue = sales.reduce((s, o) => s + shopOrderTotal(o, ids), 0);
-    const byProduct = new Map();
+    const byProduct = new Map<string, { name: string; quantity: number; revenue: number }>();
     let units = 0;
     sales.forEach((o) => shopItems(o, ids).forEach((it) => {
       units += Number(it.quantity || 0);

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Package, Search, PackagePlus, SlidersHorizontal, History, RefreshCw, AlertTriangle, ShoppingBag } from 'lucide-react';
-import { getInventoryItemHistory, restockInventoryItem } from '../../services/marketStorageService';
-import { updateProductStock } from '../../services/productsService';
+import { getInventoryItemHistory, restockInventoryItem, type StockHistoryEntry } from '../../services/marketStorageService';
+import { updateProductStock, type Product, type StockChangeReason } from '../../services/productsService';
 import { useToast } from '../../components/Ui/Toast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td,
@@ -14,7 +14,23 @@ import {
 } from './shopCommon';
 
 const PAGE_SIZE = 15;
-const ADJUST_REASONS = ['adjustment', 'damage', 'return', 'sale', 'other'];
+const ADJUST_REASONS: StockChangeReason[] = ['adjustment', 'damage', 'return', 'sale', 'other'];
+
+type StockTab = 'all' | 'low' | 'out';
+type ActionType = 'restock' | 'adjust';
+
+interface StockForm {
+  quantity: string;
+  reason: StockChangeReason;
+  notes: string;
+}
+
+interface HistoryState {
+  product: Product;
+  rows: StockHistoryEntry[];
+  loading: boolean;
+  error: string | null;
+}
 
 const ShopInventory = () => {
   const toast = useToast();
@@ -22,16 +38,16 @@ const ShopInventory = () => {
   const shopState = useMyShop();
   const { shop } = shopState;
 
-  const [products, setProducts] = useState([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [tab, setTab] = useState('all');
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<StockTab>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [action, setAction] = useState(null); // { type: 'restock'|'adjust', product }
-  const [form, setForm] = useState({ quantity: '', reason: 'adjustment', notes: '' });
+  const [action, setAction] = useState<{ type: ActionType; product: Product } | null>(null);
+  const [form, setForm] = useState<StockForm>({ quantity: '', reason: 'adjustment', notes: '' });
   const [saving, setSaving] = useState(false);
-  const [history, setHistory] = useState(null); // { product, rows, loading, error }
+  const [history, setHistory] = useState<HistoryState | null>(null);
 
   const load = useCallback(async () => {
     if (!shop) return;
@@ -64,13 +80,14 @@ const ShopInventory = () => {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const rows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const openAction = (type, product) => {
+  const openAction = (type: ActionType, product: Product) => {
     setForm({ quantity: type === 'adjust' ? String(product.quantity ?? 0) : '', reason: 'adjustment', notes: '' });
     setAction({ type, product });
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!action) return;
     const q = Number(form.quantity);
     const { type, product } = action;
     if (type === 'restock' && (!Number.isInteger(q) || q < 1)) return toast.error('Enter a whole number of units to add (1 or more)');
@@ -94,7 +111,7 @@ const ShopInventory = () => {
     }
   };
 
-  const openHistory = async (product) => {
+  const openHistory = async (product: Product) => {
     setHistory({ product, rows: [], loading: true, error: null });
     try {
       const rowsData = await getInventoryItemHistory(product.id, { limit: 50 });
@@ -197,7 +214,7 @@ const ShopInventory = () => {
                   <input type="number" min="0" step="1" autoFocus className={inputClass} value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))} />
                 </Field>
                 <Field label="Reason" required>
-                  <select className={inputClass} value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}>
+                  <select className={inputClass} value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value as StockChangeReason }))}>
                     {ADJUST_REASONS.map((r) => <option key={r} value={r}>{humanize(r)}</option>)}
                   </select>
                 </Field>

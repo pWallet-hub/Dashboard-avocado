@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Wallet, Pencil, Trash2 } from 'lucide-react';
-import { getShopWallet, getShopAnalytics, topUpShopWallet, updateShopSellingPermission } from '../../../services/shopService';
+import {
+  getShopWallet, getShopAnalytics, topUpShopWallet, updateShopSellingPermission,
+  type Shop, type ShopAnalytics, type ShopWalletTopup, type ShopWalletTransaction,
+} from '../../../services/shopService';
 import { useToast } from '../../../components/Ui/Toast';
 import { useConfirm } from '../../../components/Ui/ConfirmDialog';
 import { Dialog, Badge, Button, Field, inputClass, Spinner, Table, Td, EmptyState, ErrorState } from '../../../components/Ui/kit';
-import { errMsg, rwf, fmtDate, PAYMENT_METHODS } from './utils';
+import { errMsg, rwf, fmtDate, PAYMENT_METHODS, type PaymentMethod } from './utils';
 
-const Detail = ({ label, value }) => (
+const Detail = ({ label, value }: { label: ReactNode; value: ReactNode }) => (
   <div>
     <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
     <dd className="mt-0.5 text-sm text-slate-900">{value === null || value === undefined || value === '' ? '—' : value}</dd>
@@ -14,16 +17,30 @@ const Detail = ({ label, value }) => (
 );
 
 /** Shop details: profile, selling permission, sales analytics, wallet + top-up. */
-export default function ShopDetailDialog({ shop, onClose, onChanged, onEdit, onDelete }) {
+interface ShopDetailDialogProps {
+  shop: Shop;
+  onClose: () => void;
+  onChanged?: () => void;
+  onEdit: (shop: Shop) => void;
+  onDelete: (shop: Shop) => void;
+}
+
+interface TopupForm {
+  amount: string;
+  payment_method: PaymentMethod;
+  description: string;
+}
+
+export default function ShopDetailDialog({ shop, onClose, onChanged, onEdit, onDelete }: ShopDetailDialogProps) {
   const toast = useToast();
   const confirm = useConfirm();
   const [canSell, setCanSell] = useState(shop.can_sell);
   const [balance, setBalance] = useState(shop.balance ?? 0);
-  const [wallet, setWallet] = useState(null);
-  const [analytics, setAnalytics] = useState(null);
+  const [wallet, setWallet] = useState<ShopWalletTransaction[] | null>(null);
+  const [analytics, setAnalytics] = useState<ShopAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [topup, setTopup] = useState({ amount: '', payment_method: 'cash', description: '' });
+  const [error, setError] = useState<string | null>(null);
+  const [topup, setTopup] = useState<TopupForm>({ amount: '', payment_method: 'cash', description: '' });
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -62,7 +79,7 @@ export default function ShopDetailDialog({ shop, onClose, onChanged, onEdit, onD
     }
   };
 
-  const submitTopup = async (e) => {
+  const submitTopup = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const amount = Number(topup.amount);
     if (!Number.isFinite(amount) || amount <= 0) { toast.error('Enter an amount greater than 0'); return; }
@@ -70,7 +87,7 @@ export default function ShopDetailDialog({ shop, onClose, onChanged, onEdit, onD
     if (!ok) return;
     setBusy(true);
     try {
-      const payload = { amount, payment_method: topup.payment_method };
+      const payload: ShopWalletTopup = { amount, payment_method: topup.payment_method };
       if (topup.description.trim()) payload.description = topup.description.trim();
       await topUpShopWallet(shop.shop_number, payload);
       toast.success('Wallet topped up');
@@ -122,12 +139,12 @@ export default function ShopDetailDialog({ shop, onClose, onChanged, onEdit, onD
         {loading ? <Spinner label="Loading wallet and sales…" /> : error ? <ErrorState message={error} onRetry={load} /> : (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[
+              {([
                 ['Wallet balance', rwf(balance)],
                 ['Revenue', rwf(analytics?.totalRevenue)],
                 ['Orders', analytics?.totalOrders ?? 0],
                 ['Products', `${analytics?.totalProducts ?? 0}${analytics?.outOfStockProducts ? ` (${analytics.outOfStockProducts} out)` : ''}`],
-              ].map(([l, v]) => (
+              ] as [string, ReactNode][]).map(([l, v]) => (
                 <div key={l} className="rounded-xl bg-slate-50 p-3">
                   <p className="text-xs text-slate-500">{l}</p>
                   <p className="mt-1 text-base font-semibold text-slate-900">{v}</p>
@@ -143,7 +160,7 @@ export default function ShopDetailDialog({ shop, onClose, onChanged, onEdit, onD
                     <input className={inputClass} type="number" min="1" step="1" value={topup.amount} onChange={(e) => setTopup((t) => ({ ...t, amount: e.target.value }))} />
                   </Field>
                   <Field label="Method">
-                    <select className={inputClass} value={topup.payment_method} onChange={(e) => setTopup((t) => ({ ...t, payment_method: e.target.value }))}>
+                    <select className={inputClass} value={topup.payment_method} onChange={(e) => setTopup((t) => ({ ...t, payment_method: e.target.value as PaymentMethod }))}>
                       {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                     </select>
                   </Field>

@@ -1,11 +1,15 @@
 import { useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { X, ChevronsLeft, Store } from 'lucide-react';
-import { NAV_SECTIONS, ROLE_LABELS, homeRouteFor, detectRole, isLinkActive } from './navConfig';
+import { NAV_SECTIONS, ROLE_LABELS, homeRouteFor, detectRole, isLinkActive, type NavRole } from './navConfig';
 import logo from '../../assets/image/LOGO_-_Avocado_Society_of_Rwanda.png';
 import './Sidebar.css';
 
-const getShopInfo = () => {
+interface ShopInfo {
+  shopName?: string;
+}
+
+const getShopInfo = (): ShopInfo => {
   try {
     return JSON.parse(localStorage.getItem('shopInfo') || 'null') || { shopName: 'Shop Manager' };
   } catch {
@@ -17,12 +21,21 @@ const getShopInfo = () => {
  * App sidebar. Desktop: sticky column that collapses to an icon rail.
  * Mobile: slide-over drawer controlled by Layout (mobileOpen / onMobileClose).
  */
-const Sidebar = ({ role: propRole, collapsed = false, onToggleCollapse, mobileOpen = false, onMobileClose }) => {
+export interface SidebarProps {
+  role?: string | null;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
+}
+
+const Sidebar = ({ role: propRole, collapsed = false, onToggleCollapse, mobileOpen = false, onMobileClose }: SidebarProps) => {
   const location = useLocation();
   const role = useMemo(() => detectRole(propRole, location.pathname), [propRole, location.pathname]);
-  const sections = NAV_SECTIONS[role] || NAV_SECTIONS.farmer;
+  // detectRole may return a role outside NavRole (or null); the lookups below fall back for those.
+  const sections = NAV_SECTIONS[role as NavRole] || NAV_SECTIONS.farmer;
   const username = localStorage.getItem('username') || '';
-  const roleLabel = ROLE_LABELS[role] || role;
+  const roleLabel = ROLE_LABELS[role as NavRole] || role || '';
 
   // On mobile the drawer always shows full labels, regardless of the desktop rail state.
   const railClass = collapsed ? 'lg:w-[4.75rem]' : 'lg:w-64';

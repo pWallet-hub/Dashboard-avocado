@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { FileCheck2, Eye, Download, CheckCircle2, XCircle, RefreshCw, Search, Upload, FileText, UserRound, Info } from 'lucide-react';
 import {
   listDocumentsPage,
@@ -6,44 +6,54 @@ import {
   downloadDocument,
   reviewNotarization,
   uploadNotarizedCopy,
+  type DocumentRecord,
+  type DocumentStatus,
+  type DocumentType,
 } from '../../services/documentsService';
-import { listUsersPage } from '../../services/usersService';
+import type { Pagination as PageInfo } from '../../services/farmsService';
+import { listUsersPage, type User } from '../../services/usersService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,
+  type TabItem, type Tone,
 } from '../../components/Ui/kit';
 
 // Backend DocumentType / DocumentStatus enums (dash-api prisma/schema.prisma).
-const TYPE_LABELS = {
+const TYPE_LABELS: Record<DocumentType, string> = {
   profile_card: 'Profile card',
   contract: 'Contract',
   ipm_form: 'IPM form',
   notarized_upload: 'Notarized upload',
   other: 'Other',
 };
-const STATUS_META = {
+const STATUS_META: Record<DocumentStatus, { label: string; tone: Tone }> = {
   generated: { label: 'Generated', tone: 'slate' },
   pending_notarization: { label: 'Pending review', tone: 'amber' },
   notarized: { label: 'Notarized', tone: 'brand' },
   rejected: { label: 'Rejected', tone: 'rose' },
 };
-const statusMeta = (s) => STATUS_META[s] || { label: s || 'Unknown', tone: 'slate' };
+const statusMeta = (s: DocumentStatus): { label: string; tone: Tone } => STATUS_META[s] || { label: s || 'Unknown', tone: 'slate' };
 
-const formatDate = (v) => {
+const formatDate = (v: string | null | undefined) => {
   if (!v) return '—';
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
-const fileName = (doc) => doc?.file_key?.split('/').pop() || `document-${doc?.id}`;
-const ROLE_LABELS = { farmer: 'Farmer', agent: 'Agent', shop_manager: 'Shop manager', admin: 'Admin' };
+const fileName = (doc: DocumentRecord | null | undefined) => doc?.file_key?.split('/').pop() || `document-${doc?.id}`;
+const ROLE_LABELS: Record<string, string> = { farmer: 'Farmer', agent: 'Agent', shop_manager: 'Shop manager', admin: 'Admin' };
 
 /** Search users by name/email and pick one whose documents to review. */
-const OwnerPicker = ({ owner, onSelect }) => {
+interface OwnerPickerProps {
+  owner: User | null;
+  onSelect: (user: User) => void;
+}
+
+const OwnerPicker = ({ owner, onSelect }: OwnerPickerProps) => {
   const toast = useToast();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState([]);
+  const [results, setResults] = useState<User[]>([]);
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
@@ -59,7 +69,7 @@ const OwnerPicker = ({ owner, onSelect }) => {
         const res = await listUsersPage('all', { search: q, limit: 8 });
         if (!cancelled) setResults(res.data);
       } catch (err) {
-        if (!cancelled) toast.error(err.message);
+        if (!cancelled) toast.error((err as Error).message);
       } finally {
         if (!cancelled) setSearching(false);
       }
@@ -112,22 +122,31 @@ const OwnerPicker = ({ owner, onSelect }) => {
   );
 };
 
+type StatusTab = 'all' | DocumentStatus;
+
+interface PreviewState {
+  doc: DocumentRecord;
+  loading?: boolean;
+  url?: string;
+  type?: string;
+}
+
 const DocumentReview = () => {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [owner, setOwner] = useState(null);
-  const [docs, setDocs] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [owner, setOwner] = useState<User | null>(null);
+  const [docs, setDocs] = useState<DocumentRecord[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageInfo>>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
-  const [statusTab, setStatusTab] = useState('all');
+  const [statusTab, setStatusTab] = useState<StatusTab>('all');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const [preview, setPreview] = useState(null); // { doc, url, type, loading }
-  const [review, setReview] = useState(null); // { doc, reason }
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [review, setReview] = useState<{ doc: DocumentRecord; reason: string } | null>(null);
   const [reviewing, setReviewing] = useState(false);
-  const [notarize, setNotarize] = useState(null); // { doc, file }
+  const [notarize, setNotarize] = useState<{ doc: DocumentRecord; file: File | null } | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const load = useCallback(async () => {
@@ -139,7 +158,7 @@ const DocumentReview = () => {
       setDocs(res.data);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err.message);
+      setError((err as Error).message);
       setDocs([]);
     } finally {
       setLoading(false);
@@ -156,32 +175,34 @@ const DocumentReview = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  const selectOwner = (u) => {
+  const selectOwner = (u: User) => {
     setOwner(u);
     setPage(1);
     setStatusTab('all');
   };
 
-  const openPreview = async (doc) => {
+  const openPreview = async (doc: DocumentRecord) => {
     setPreview({ doc, loading: true });
     try {
       const blob = await fetchDocumentBlob(doc.id);
       setPreview({ doc, url: URL.createObjectURL(blob), type: blob.type || doc.mimetype });
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as Error).message);
       setPreview(null);
     }
   };
 
-  const handleDownload = async (doc) => {
+  const handleDownload = async (doc: DocumentRecord) => {
     try {
       await downloadDocument(doc.id, fileName(doc));
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as Error).message);
     }
   };
 
-  const submitReview = async (approved) => {
+  const submitReview = async (approved: boolean) => {
+    // Only reachable from the review dialog.
+    if (!review) return;
     const reason = review.reason.trim();
     if (!approved && !reason) {
       toast.error('A rejection reason is required');
@@ -199,14 +220,16 @@ const DocumentReview = () => {
       setReview(null);
       load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as Error).message);
     } finally {
       setReviewing(false);
     }
   };
 
-  const submitNotarized = async (e) => {
+  const submitNotarized = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The form is only rendered while notarize is set.
+    if (!notarize) return;
     if (!notarize.file) {
       toast.error('Choose the scanned notarized copy (PDF, JPEG, PNG or WEBP, max 5 MB)');
       return;
@@ -222,17 +245,17 @@ const DocumentReview = () => {
       setNotarize(null);
       load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as Error).message);
     } finally {
       setUploading(false);
     }
   };
 
-  const counts = docs.reduce((acc, d) => ({ ...acc, [d.status]: (acc[d.status] || 0) + 1 }), {});
+  const counts = docs.reduce<Partial<Record<DocumentStatus, number>>>((acc, d) => ({ ...acc, [d.status]: (acc[d.status] || 0) + 1 }), {});
   const visible = statusTab === 'all' ? docs : docs.filter((d) => d.status === statusTab);
-  const tabs = [
+  const tabs: TabItem<StatusTab>[] = [
     { id: 'all', label: 'All', count: docs.length },
-    ...Object.entries(STATUS_META).map(([id, m]) => ({ id, label: m.label, count: counts[id] || 0 })),
+    ...(Object.entries(STATUS_META) as [DocumentStatus, { label: string; tone: Tone }][]).map(([id, m]) => ({ id, label: m.label, count: counts[id] || 0 })),
   ];
 
   return (
@@ -309,7 +332,7 @@ const DocumentReview = () => {
                   );
                 })}
               </Table>
-              {pagination.totalPages > 1 && <Pagination page={page} totalPages={pagination.totalPages} total={pagination.total} onChange={setPage} />}
+              {(pagination.totalPages ?? 0) > 1 && <Pagination page={page} totalPages={pagination.totalPages} total={pagination.total} onChange={setPage} />}
             </>
           )}
         </Card>
@@ -334,7 +357,7 @@ const DocumentReview = () => {
               <textarea
                 className={textareaClass}
                 value={review.reason}
-                onChange={(e) => setReview((r) => ({ ...r, reason: e.target.value }))}
+                onChange={(e) => setReview((r) => (r ? { ...r, reason: e.target.value } : r))}
                 placeholder="e.g. Stamp is not legible, please re-scan"
               />
             </Field>
@@ -359,7 +382,7 @@ const DocumentReview = () => {
               <input
                 type="file"
                 accept="application/pdf,image/jpeg,image/png,image/webp"
-                onChange={(e) => setNotarize((n) => ({ ...n, file: e.target.files?.[0] || null }))}
+                onChange={(e) => setNotarize((n) => (n ? { ...n, file: e.target.files?.[0] || null } : n))}
                 className={inputClass}
               />
             </Field>

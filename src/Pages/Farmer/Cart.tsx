@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ShoppingCart, Minus, Plus, Trash2, Package, CheckCircle2, ArrowLeft } from 'lucide-react';
-import { getCart, updateCartItem, removeCartItem, clearCart, checkout } from '../../services/cartService';
-import { getFarmerInformation } from '../../services/farmer-information';
+import { getCart, updateCartItem, removeCartItem, clearCart, checkout, type CartItem, type CartState } from '../../services/cartService';
+import type { Order, PaymentMethod } from '../../services/orderService';
+import { getFarmerInformation, type FarmerInformation } from '../../services/farmer-information';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import { Page, PageHeader, Card, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog } from '../../components/Ui/kit';
 import { rwf, errMsg, farmLocationFromProfile } from './farmerShared';
 
-const PAYMENT_METHODS = [
+const PAYMENT_METHODS: Array<{ value: PaymentMethod; label: string }> = [
   { value: 'cash', label: 'Cash on delivery' },
   { value: 'mobile_money', label: 'Mobile money' },
   { value: 'bank_transfer', label: 'Bank transfer' },
@@ -18,15 +19,15 @@ export default function Cart() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [cart, setCart] = useState(null); // { cart: { items }, total, item_count }
+  const [cart, setCart] = useState<CartState | null>(null); // { cart: { items }, total, item_count }
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [busyId, setBusyId] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [showCheckout, setShowCheckout] = useState(false);
-  const [form, setForm] = useState({ shipping_address: '', payment_method: 'cash', notes: '' });
+  const [form, setForm] = useState<{ shipping_address: string; payment_method: PaymentMethod; notes: string }>({ shipping_address: '', payment_method: 'cash', notes: '' });
   const [formError, setFormError] = useState('');
   const [checkingOut, setCheckingOut] = useState(false);
-  const [completedOrder, setCompletedOrder] = useState(null);
+  const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,7 +49,9 @@ export default function Cart() {
   useEffect(() => {
     getFarmerInformation()
       .then((res) => {
-        const loc = farmLocationFromProfile((res?.data || res)?.farmer_profile);
+        // Older API versions sent the record without the envelope.
+        const body = (res?.data || res) as Partial<FarmerInformation> | undefined;
+        const loc = farmLocationFromProfile(body?.farmer_profile);
         const address = [loc.village, loc.cell, loc.sector, loc.district, loc.province].filter(Boolean).join(', ');
         if (address) setForm((f) => (f.shipping_address ? f : { ...f, shipping_address: address }));
       })
@@ -58,12 +61,12 @@ export default function Cart() {
   const items = cart?.cart?.items || [];
   const total = cart?.total ?? items.reduce((s, i) => s + i.quantity * (i.product?.price || 0), 0);
 
-  const applyResult = (res) => {
+  const applyResult = (res: CartState | null | undefined) => {
     if (res?.cart) setCart(res);
     else load();
   };
 
-  const changeQty = async (item, quantity) => {
+  const changeQty = async (item: CartItem, quantity: number) => {
     if (quantity < 1) return;
     const stock = item.product?.quantity;
     if (stock !== undefined && quantity > stock) {
@@ -80,7 +83,7 @@ export default function Cart() {
     }
   };
 
-  const remove = async (item) => {
+  const remove = async (item: CartItem) => {
     const ok = await confirm(`Remove “${item.product?.name || 'this item'}” from your cart?`, { title: 'Remove item', confirmLabel: 'Remove' });
     if (!ok) return;
     setBusyId(item.product_id);
@@ -116,7 +119,8 @@ export default function Cart() {
     setCheckingOut(true);
     try {
       const res = await checkout(form.notes.trim(), { shipping_address: form.shipping_address.trim(), payment_method: form.payment_method });
-      setCompletedOrder(res?.order || res);
+      // Some API versions sent the order itself rather than { order }.
+      setCompletedOrder((res?.order || res) as Order);
       setShowCheckout(false);
       setForm((f) => ({ ...f, notes: '' }));
       toast.success('Order placed');
@@ -172,7 +176,7 @@ export default function Cart() {
           <>
             <Table head={['Product', 'Price', 'Quantity', 'Subtotal', '']}>
               {items.map((item) => {
-                const p = item.product || {};
+                const p: Partial<CartItem['product']> = item.product || {};
                 const busy = busyId === item.product_id;
                 return (
                   <tr key={item.id || item.product_id}>
@@ -235,7 +239,7 @@ export default function Cart() {
             <textarea className={textareaClass} value={form.shipping_address} onChange={(e) => setForm({ ...form, shipping_address: e.target.value })} placeholder="Village, cell, sector, district" />
           </Field>
           <Field label="Payment method" required>
-            <select className={inputClass} value={form.payment_method} onChange={(e) => setForm({ ...form, payment_method: e.target.value })}>
+            <select className={inputClass} value={form.payment_method} onChange={(e) => setForm({ ...form, payment_method: e.target.value as PaymentMethod })}>
               {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             </select>
           </Field>

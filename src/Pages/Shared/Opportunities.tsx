@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Sparkles, Plus, RefreshCw, Phone, Mail, ExternalLink, CalendarClock, MapPin, Users, Pencil, Trash2, Lock, Unlock, HandHeart, Search,
   Target, CheckCircle2, List,
@@ -6,35 +6,82 @@ import {
 import {
   listOpportunities, saveOpportunity, deleteOpportunity, listInterests, expressInterest, withdrawInterest,
   getMatches, getMatchingFarmers, MATCH_LEVELS, OPPORTUNITY_TYPES, opportunityTypeLabel,
+  type InterestedFarmer, type MatchingFarmers, type MatchLevel, type Opportunity, type OpportunityInput,
+  type OpportunityMatches, type OpportunityType,
 } from '../../services/opportunitiesService';
-import { GRADES, labelFor } from '../../services/marketPricesService';
+import { GRADES, labelFor, type Grade } from '../../services/marketPricesService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, Spinner, Dialog, Pagination, Table, Td, Tabs,
+  type Tone,
 } from '../../components/Ui/kit';
 import { ALL_DISTRICTS, RWANDA_PROVINCES } from '../../utils/rwanda';
 import { formatDate, isoDay } from '../Farmer/farmerShared';
 
-const TYPE_TONES = {
+/** Form inputs: numbers stay strings until sent. */
+interface OppValues {
+  title: string;
+  type: OpportunityType;
+  description: string;
+  organization: string;
+  province: string;
+  district: string;
+  quantity_kg: string | number;
+  price_per_kg: string | number;
+  min_grade: Grade | '';
+  deadline: string;
+  contact_name: string;
+  contact_phone: string;
+  contact_email: string;
+  link: string;
+  notify: boolean;
+}
+
+interface OppForm {
+  id?: string;
+  values: OppValues;
+}
+
+interface InterestDraft {
+  o: Opportunity;
+  quantity_kg: string | number;
+  message: string;
+}
+
+interface OppFilters {
+  type: string;
+  status: string;
+  search: string;
+}
+
+type FarmerTab = 'matches' | 'all';
+type FarmerProfileLite = Partial<NonNullable<InterestedFarmer['farmer']['farmer_profile']>>;
+type OppPagination = Awaited<ReturnType<typeof listOpportunities>>['pagination'];
+
+interface OpportunitiesProps {
+  role?: string;
+}
+
+const TYPE_TONES: Record<OpportunityType, Tone> = {
   buyer_demand: 'brand', export_contract: 'brand', grant_funding: 'blue', loan_credit: 'blue', input_subsidy: 'amber',
   training: 'slate', certification: 'slate', job: 'slate', tender: 'amber', other: 'slate',
 };
 
-const emptyForm = () => ({
+const emptyForm = (): OppValues => ({
   title: '', type: 'buyer_demand', description: '', organization: '', province: '', district: '',
   quantity_kg: '', price_per_kg: '', min_grade: '', deadline: '', contact_name: '', contact_phone: '', contact_email: '', link: '', notify: true,
 });
 
-const area = (o) => o.district ? `${o.district}, ${o.province}` : o.province || 'Nationwide';
+const area = (o: Pick<Opportunity, 'district' | 'province'>) => o.district ? `${o.district}, ${o.province}` : o.province || 'Nationwide';
 
-const daysLeft = (deadline) => {
+const daysLeft = (deadline: string | null | undefined) => {
   if (!deadline) return null;
   const d = Math.ceil((new Date(deadline).setHours(23, 59, 59) - Date.now()) / 864e5);
   return d;
 };
 
-const DeadlineBadge = ({ deadline }) => {
+const DeadlineBadge = ({ deadline }: { deadline: string | null | undefined }) => {
   const d = daysLeft(deadline);
   if (d === null) return <Badge>No deadline</Badge>;
   if (d < 0) return <Badge tone="rose">Closed {formatDate(deadline)}</Badge>;
@@ -42,7 +89,7 @@ const DeadlineBadge = ({ deadline }) => {
 };
 
 /** Opportunity details shared by the farmer card and the staff table. */
-function Details({ o }) {
+function Details({ o }: { o: Opportunity }) {
   return (
     <div className="space-y-2 text-sm">
       <p className="whitespace-pre-line text-slate-700">{o.description}</p>
@@ -72,7 +119,7 @@ function Details({ o }) {
 }
 
 /** Score pill from the matching engine, e.g. "92 · Excellent match". */
-function MatchScore({ score, level }) {
+function MatchScore({ score, level }: { score: number; level: MatchLevel }) {
   const m = MATCH_LEVELS[level] || MATCH_LEVELS.low;
   return (
     <Badge tone={m.tone} className="gap-1 font-semibold">
@@ -81,7 +128,7 @@ function MatchScore({ score, level }) {
   );
 }
 
-function Reasons({ reasons = [], max = 4 }) {
+function Reasons({ reasons = [], max = 4 }: { reasons?: string[]; max?: number }) {
   if (!reasons.length) return null;
   return (
     <ul className="space-y-1 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
@@ -92,30 +139,30 @@ function Reasons({ reasons = [], max = 4 }) {
   );
 }
 
-const kg = (n) => (n || n === 0 ? `${Math.round(n).toLocaleString()} kg` : '—');
+const kg = (n: number | null | undefined) => (n || n === 0 ? `${Math.round(n).toLocaleString()} kg` : '—');
 
 /**
  * Opportunities: buyer demand, export contracts, grants, loans, subsidised
  * inputs, trainings… Farmers browse the ones for their area and say they are
  * interested; admins/agents post and follow up.
  */
-export default function Opportunities({ role = 'farmer' }) {
+export default function Opportunities({ role = 'farmer' }: OpportunitiesProps) {
   const toast = useToast();
   const confirm = useConfirm();
   const staff = role === 'admin' || role === 'agent';
 
-  const [items, setItems] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [items, setItems] = useState<Opportunity[]>([]);
+  const [pagination, setPagination] = useState<OppPagination>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState({ type: '', status: staff ? 'open' : '', search: '' });
+  const [filters, setFilters] = useState<OppFilters>({ type: '', status: staff ? 'open' : '', search: '' });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState(null); // { id?, values }
-  const [interestDialog, setInterestDialog] = useState(null); // farmer: { o, quantity_kg, message }
-  const [interested, setInterested] = useState(null); // staff: { o, list, loading }
-  const [tab, setTab] = useState(staff ? 'all' : 'matches'); // farmer: matches | all
-  const [matches, setMatches] = useState({ loading: !staff, data: null });
-  const [finder, setFinder] = useState(null); // staff: { o, loading, data }
+  const [form, setForm] = useState<OppForm | null>(null); // { id?, values }
+  const [interestDialog, setInterestDialog] = useState<InterestDraft | null>(null); // farmer: { o, quantity_kg, message }
+  const [interested, setInterested] = useState<{ o: Opportunity; list: InterestedFarmer[]; loading: boolean } | null>(null); // staff: { o, list, loading }
+  const [tab, setTab] = useState<FarmerTab>(staff ? 'all' : 'matches'); // farmer: matches | all
+  const [matches, setMatches] = useState<{ loading: boolean; data: OpportunityMatches | null }>({ loading: !staff, data: null });
+  const [finder, setFinder] = useState<{ o: Opportunity; loading: boolean; data: MatchingFarmers | null } | null>(null); // staff: { o, loading, data }
 
   const loadMatches = useCallback(async () => {
     if (staff) return;
@@ -123,19 +170,19 @@ export default function Opportunities({ role = 'farmer' }) {
     try {
       setMatches({ loading: false, data: await getMatches() });
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
       setMatches({ loading: false, data: null });
     }
   }, [staff, toast]);
 
   useEffect(() => { loadMatches(); }, [loadMatches]);
 
-  const findFarmers = async (o) => {
+  const findFarmers = async (o: Opportunity) => {
     setFinder({ o, loading: true, data: null });
     try {
       setFinder({ o, loading: false, data: await getMatchingFarmers(o.id) });
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
       setFinder(null);
     }
   };
@@ -147,7 +194,7 @@ export default function Opportunities({ role = 'farmer' }) {
       setItems(res.data);
       setPagination(res.pagination);
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setLoading(false);
     }
@@ -157,13 +204,13 @@ export default function Opportunities({ role = 'farmer' }) {
     load();
   }, [load]);
 
-  const setFilter = (k, v) => {
+  const setFilter = (k: keyof OppFilters, v: string) => {
     setPage(1);
     setFilters((f) => ({ ...f, [k]: v }));
   };
 
   // ── Staff: create / edit ────────────────────────────────────────────────
-  const openForm = (o) => {
+  const openForm = (o: Opportunity | null) => {
     if (!o) return setForm({ values: emptyForm() });
     setForm({
       id: o.id,
@@ -174,14 +221,16 @@ export default function Opportunities({ role = 'farmer' }) {
       },
     });
   };
-  const setValue = (k, v) => setForm((f) => ({ ...f, values: { ...f.values, [k]: v } }));
+  const setValue = <K extends keyof OppValues>(k: K, v: OppValues[K]) =>
+    setForm((f) => (f ? { ...f, values: { ...f.values, [k]: v } } : f));
 
-  const submitForm = async (e) => {
+  const submitForm = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!form) return;
     setBusy(true);
     try {
       const { notify, ...values } = form.values;
-      const payload = { ...values };
+      const payload: Record<string, unknown> = { ...values };
       if (payload.district) delete payload.province; // district implies province
       if (form.id) {
         // On edit, send blanks as null so fields can be cleared.
@@ -191,51 +240,53 @@ export default function Opportunities({ role = 'farmer' }) {
         Object.keys(payload).forEach((k) => payload[k] === '' && delete payload[k]);
         payload.notify = notify;
       }
-      const saved = await saveOpportunity(form.id, payload);
+      // Built from the typed form values above; blanks became null or were dropped.
+      const saved = await saveOpportunity(form.id, payload as OpportunityInput);
       toast.success(form.id ? 'Opportunity updated' : `Opportunity posted${saved?.farmers_notified ? ` · ${saved.farmers_notified} farmers notified` : ''}`);
       setForm(null);
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const toggleStatus = async (o) => {
+  const toggleStatus = async (o: Opportunity) => {
     try {
       await saveOpportunity(o.id, { status: o.status === 'open' ? 'closed' : 'open' });
       toast.success(o.status === 'open' ? 'Opportunity closed' : 'Opportunity reopened');
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     }
   };
 
-  const remove = async (o) => {
+  const remove = async (o: Opportunity) => {
     if (!(await confirm(`Delete "${o.title}"? Farmers' interest in it will be removed too.`, { confirmLabel: 'Delete' }))) return;
     try {
       await deleteOpportunity(o.id);
       toast.success('Opportunity deleted');
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     }
   };
 
-  const showInterested = async (o) => {
+  const showInterested = async (o: Opportunity) => {
     setInterested({ o, loading: true, list: [] });
     try {
       setInterested({ o, loading: false, list: await listInterests(o.id) });
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
       setInterested(null);
     }
   };
 
   // ── Farmer: interest ────────────────────────────────────────────────────
-  const submitInterest = async (e) => {
+  const submitInterest = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!interestDialog) return;
     setBusy(true);
     try {
       const { o, quantity_kg, message } = interestDialog;
@@ -245,13 +296,13 @@ export default function Opportunities({ role = 'farmer' }) {
       load();
       loadMatches();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const withdraw = async (o) => {
+  const withdraw = async (o: Opportunity) => {
     if (!(await confirm(`Withdraw your interest in "${o.title}"?`, { confirmLabel: 'Withdraw' }))) return;
     try {
       await withdrawInterest(o.id);
@@ -259,7 +310,7 @@ export default function Opportunities({ role = 'farmer' }) {
       load();
       loadMatches();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     }
   };
 
@@ -418,7 +469,7 @@ export default function Opportunities({ role = 'farmer' }) {
                     <>
                       <Badge tone="brand">You are interested{o.my_interest.quantity_kg ? ` · ${Number(o.my_interest.quantity_kg).toLocaleString()} kg` : ''}</Badge>
                       <div className="flex gap-2">
-                        <Button size="sm" variant="secondary" onClick={() => setInterestDialog({ o, quantity_kg: o.my_interest.quantity_kg ?? '', message: o.my_interest.message ?? '' })}>Update</Button>
+                        <Button size="sm" variant="secondary" onClick={() => setInterestDialog({ o, quantity_kg: o.my_interest?.quantity_kg ?? '', message: o.my_interest?.message ?? '' })}>Update</Button>
                         <Button size="sm" variant="secondary" onClick={() => withdraw(o)}>Withdraw</Button>
                       </div>
                     </>
@@ -432,7 +483,7 @@ export default function Opportunities({ role = 'farmer' }) {
               </Card>
             ))}
           </div>
-          {pagination.totalPages > 1 && <Card padded={false}><Pagination page={page} totalPages={pagination.totalPages} total={pagination.total} onChange={setPage} /></Card>}
+          {(pagination.totalPages ?? 0) > 1 && <Card padded={false}><Pagination page={page} totalPages={pagination.totalPages} total={pagination.total} onChange={setPage} /></Card>}
         </>
       )}
       </>)}
@@ -453,11 +504,11 @@ export default function Opportunities({ role = 'farmer' }) {
           <form id="interest-form" onSubmit={submitInterest} className="space-y-4">
             {['buyer_demand', 'export_contract', 'tender'].includes(interestDialog.o.type) && (
               <Field label="How many kg can you supply?" hint="Optional — an estimate is fine.">
-                <input type="number" min="1" step="any" className={inputClass} value={interestDialog.quantity_kg} onChange={(e) => setInterestDialog((d) => ({ ...d, quantity_kg: e.target.value }))} />
+                <input type="number" min="1" step="any" className={inputClass} value={interestDialog.quantity_kg} onChange={(e) => setInterestDialog((d) => (d ? { ...d, quantity_kg: e.target.value } : d))} />
               </Field>
             )}
             <Field label="Message (optional)">
-              <textarea className={textareaClass} maxLength={1000} value={interestDialog.message} onChange={(e) => setInterestDialog((d) => ({ ...d, message: e.target.value }))} placeholder="e.g. My Hass will be ready in two weeks" />
+              <textarea className={textareaClass} maxLength={1000} value={interestDialog.message} onChange={(e) => setInterestDialog((d) => (d ? { ...d, message: e.target.value } : d))} placeholder="e.g. My Hass will be ready in two weeks" />
             </Field>
           </form>
         </Dialog>
@@ -511,7 +562,7 @@ export default function Opportunities({ role = 'farmer' }) {
           ) : (
             <ul className="divide-y divide-slate-100">
               {interested.list.map((i) => {
-                const p = i.farmer?.farmer_profile || {};
+                const p: FarmerProfileLite = i.farmer?.farmer_profile || {};
                 return (
                   <li key={i.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 text-sm">
@@ -536,7 +587,7 @@ export default function Opportunities({ role = 'farmer' }) {
       )}
 
       {/* Staff: create / edit */}
-      {form && (
+      {form && v && (
         <Dialog
           title={form.id ? 'Edit opportunity' : 'Post an opportunity'}
           onClose={() => setForm(null)}
@@ -553,7 +604,7 @@ export default function Opportunities({ role = 'farmer' }) {
               <input className={inputClass} required maxLength={160} value={v.title} onChange={(e) => setValue('title', e.target.value)} placeholder="e.g. Exporter buying 5 t of Hass" />
             </Field>
             <Field label="Type" required>
-              <select className={inputClass} value={v.type} onChange={(e) => setValue('type', e.target.value)}>
+              <select className={inputClass} value={v.type} onChange={(e) => setValue('type', e.target.value as OpportunityType)}>
                 {OPPORTUNITY_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
               </select>
             </Field>
@@ -584,7 +635,7 @@ export default function Opportunities({ role = 'farmer' }) {
                   <input type="number" min="1" step="any" className={inputClass} value={v.price_per_kg} onChange={(e) => setValue('price_per_kg', e.target.value)} />
                 </Field>
                 <Field label="Minimum grade">
-                  <select className={inputClass} value={v.min_grade} onChange={(e) => setValue('min_grade', e.target.value)}>
+                  <select className={inputClass} value={v.min_grade} onChange={(e) => setValue('min_grade', e.target.value as Grade | '')}>
                     <option value="">Any</option>
                     {GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
                   </select>

@@ -1,7 +1,71 @@
-import apiClient, { extractData } from './apiClient';
+import apiClient, { extractData, type ApiError } from './apiClient';
+import type { User, UserRole, UserStatus } from './usersService';
+
+/**
+ * Sign-in, registration and the signed-in user's own account (dash-api /api/auth).
+ * Types mirror dash-api src/routes/auth.ts.
+ */
+
+/** The short user record sent with a token. */
+export interface AuthUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  status: UserStatus;
+}
+
+export interface AuthResponse {
+  token: string;
+  refreshToken: string;
+  user: AuthUser;
+}
+
+/** Self-registered staff (agent, shop manager) wait for an admin: no token yet. */
+export interface PendingRegistration {
+  pending_approval: true;
+  user: AuthUser;
+}
+
+export interface RegisterInput {
+  email: string;
+  password: string;
+  full_name: string;
+  phone?: string;
+  role?: UserRole;
+  /** Role-specific profile fields (farm details, shopName, province …). */
+  [field: string]: unknown;
+}
+
+export interface LoginCredentials {
+  /** Email, or a phone number. */
+  email: string;
+  password: string;
+}
+
+export interface ProfileUpdate {
+  full_name?: string;
+  phone?: string;
+  /** Merged into the stored JSON profile (farmers: farmer profile keys at the top level instead). */
+  profile?: Record<string, unknown>;
+  [field: string]: unknown;
+}
+
+export interface PasswordChange {
+  currentPassword: string;
+  newPassword: string;
+}
+
+/** The token's claims, as GET /auth/verify returns them. */
+export interface TokenUser {
+  id: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+}
 
 // Register a new user
-export async function register(userData) {
+export async function register(userData: RegisterInput): Promise<AuthResponse | PendingRegistration> {
   // Validate input data
   if (!userData || !userData.email || !userData.password || !userData.full_name) {
     throw new Error("Email, password, and full name are required");
@@ -12,18 +76,18 @@ export async function register(userData) {
   }
   
   const response = await apiClient.post('/auth/register', userData);
-  return extractData(response);
+  return extractData<AuthResponse | PendingRegistration>(response);
 }
 
 // Login user
-export async function login(credentials) {
+export async function login(credentials: LoginCredentials): Promise<AuthResponse> {
   // Validate input credentials
   if (!credentials || !credentials.email || !credentials.password) {
     throw new Error("Email and password are required");
   }
   
   const response = await apiClient.post('/auth/login', credentials);
-  const data = extractData(response);
+  const data = extractData<AuthResponse | undefined>(response);
   
   // Validate response structure according to API documentation
   if (!data || !data.token || !data.user) {
@@ -45,7 +109,7 @@ export async function login(credentials) {
 }
 
 // Logout user
-export async function logout() {
+export async function logout(): Promise<null | { success: true; message: string }> {
   try {
     const response = await apiClient.post('/auth/logout');
     
@@ -57,7 +121,7 @@ export async function logout() {
     localStorage.removeItem('id');
     localStorage.removeItem('username');
 
-    return extractData(response);
+    return extractData<null>(response);
   } catch (error) {
     // Even if logout fails on the server, we should clear local data
     localStorage.removeItem('token');
@@ -68,7 +132,7 @@ export async function logout() {
     localStorage.removeItem('username');
     
     // If it's a network error, we still consider logout successful locally
-    if (error.message.includes('Network error')) {
+    if ((error as Error).message.includes('Network error')) {
       return { success: true, message: 'Logged out successfully' };
     }
     
@@ -77,12 +141,12 @@ export async function logout() {
 }
 
 // Get current user profile - role-based endpoint selection
-export async function getProfile() {
+export async function getProfile(): Promise<User> {
   try {
     // Get user role from localStorage
     const userRole = localStorage.getItem('role');
     
-    let endpoint;
+    let endpoint: string;
     if (userRole === 'farmer') {
       // Farmers use the enhanced profile endpoint with flattened data
       endpoint = '/users/me';
@@ -92,16 +156,16 @@ export async function getProfile() {
     }
     
     const response = await apiClient.get(endpoint);
-    return extractData(response);
+    return extractData<User>(response);
   } catch (error) {
     console.error('Error fetching profile:', error);
-    console.error('Error response:', error.response?.data);
+    console.error('Error response:', (error as ApiError).response?.data);
     throw error;
   }
 }
 
 // Update current user profile - role-based endpoint selection
-export async function updateProfile(profileData) {
+export async function updateProfile(profileData: ProfileUpdate): Promise<User> {
   // Validate input data
   if (!profileData || typeof profileData !== 'object') {
     throw new Error("Valid profile data is required");
@@ -111,7 +175,7 @@ export async function updateProfile(profileData) {
     // Get user role from localStorage
     const userRole = localStorage.getItem('role');
     
-    let endpoint;
+    let endpoint: string;
     if (userRole === 'farmer') {
       // Farmers use the enhanced profile endpoint with flattened data structure
       endpoint = '/users/me';
@@ -122,7 +186,7 @@ export async function updateProfile(profileData) {
     
     const response = await apiClient.put(endpoint, profileData);
     
-    const updatedUser = extractData(response);
+    const updatedUser = extractData<User>(response);
     
     // Update user data in localStorage
     if (updatedUser) {
@@ -140,13 +204,13 @@ export async function updateProfile(profileData) {
     return updatedUser;
   } catch (error) {
     console.error('Error updating profile:', error);
-    console.error('Error response:', error.response?.data);
+    console.error('Error response:', (error as ApiError).response?.data);
     throw error;
   }
 }
 
 // Change user password
-export async function changePassword(passwordData) {
+export async function changePassword(passwordData: PasswordChange): Promise<null> {
   // Validate input data
   if (!passwordData || !passwordData.currentPassword || !passwordData.newPassword) {
     throw new Error("Current password and new password are required");
@@ -157,35 +221,37 @@ export async function changePassword(passwordData) {
   }
   
   const response = await apiClient.put('/auth/password', passwordData);
-  return extractData(response);
+  return extractData<null>(response);
 }
 
 // Verify token validity
-export async function verifyToken() {
+export async function verifyToken(): Promise<{ user: TokenUser }> {
   try {
     const response = await apiClient.get('/auth/verify');
-    return extractData(response);
+    return extractData<{ user: TokenUser }>(response);
   } catch (error) {
-    throw new Error(error.response?.data?.message || error.message || 'Failed to verify token');
+    const err = error as ApiError;
+    throw new Error(err.response?.data?.message || err.message || 'Failed to verify token');
   }
 }
 
 // Request a password reset email
-export async function forgotPassword(email) {
+export async function forgotPassword(email: string): Promise<{ token?: string } | null> {
   if (!email) {
     throw new Error("Email is required");
   }
 
   try {
     const response = await apiClient.post('/auth/forgot-password', { email });
-    return extractData(response);
+    return extractData<{ token?: string } | null>(response);
   } catch (error) {
-    throw new Error(error.response?.data?.message || error.message || 'Failed to request password reset');
+    const err = error as ApiError;
+    throw new Error(err.response?.data?.message || err.message || 'Failed to request password reset');
   }
 }
 
 // Reset password with a valid token
-export async function resetPassword(token, newPassword) {
+export async function resetPassword(token: string, newPassword: string): Promise<null> {
   if (!token || !newPassword) {
     throw new Error("Token and new password are required");
   }
@@ -196,21 +262,22 @@ export async function resetPassword(token, newPassword) {
 
   try {
     const response = await apiClient.post('/auth/reset-password', { token, newPassword });
-    return extractData(response);
+    return extractData<null>(response);
   } catch (error) {
-    throw new Error(error.response?.data?.message || error.message || 'Failed to reset password');
+    const err = error as ApiError;
+    throw new Error(err.response?.data?.message || err.message || 'Failed to reset password');
   }
 }
 
 // Refresh token
-export async function refreshToken() {
+export async function refreshToken(): Promise<{ token: string; user?: AuthUser }> {
   const refreshToken = localStorage.getItem('refreshToken');
   if (!refreshToken) {
     throw new Error("No refresh token available");
   }
   
   const response = await apiClient.post('/auth/refresh', { refreshToken });
-  const data = extractData(response);
+  const data = extractData<{ token: string; user?: AuthUser } | undefined>(response);
   
   if (data && data.token) {
     localStorage.setItem('token', data.token);

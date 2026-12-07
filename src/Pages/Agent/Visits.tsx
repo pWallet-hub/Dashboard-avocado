@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { CalendarClock, Plus, Play, CheckCircle2, XCircle, Search, RefreshCw, Clock, ClipboardList, Eye } from 'lucide-react';
-import { listVisitsPage, scheduleVisit, startVisit, completeVisit, cancelVisit } from '../../services/visitsService';
-import { listFarms } from '../../services/farmsService';
+import {
+  listVisitsPage, scheduleVisit, startVisit, completeVisit, cancelVisit, type Visit, type VisitStatus,
+} from '../../services/visitsService';
+import { listFarms, type Farm, type Pagination as PageInfo } from '../../services/farmsService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
-  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,
+  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem, type Tone,
 } from '../../components/Ui/kit';
 
-const STATUS_TONE = { scheduled: 'blue', in_progress: 'amber', completed: 'brand', cancelled: 'rose' };
-const STATUS_TABS = [
+const STATUS_TONE: Record<VisitStatus, Tone> = { scheduled: 'blue', in_progress: 'amber', completed: 'brand', cancelled: 'rose' };
+const STATUS_TABS: TabItem<VisitStatus | ''>[] = [
   { id: '', label: 'All' },
   { id: 'scheduled', label: 'Scheduled' },
   { id: 'in_progress', label: 'In progress' },
@@ -18,8 +21,8 @@ const STATUS_TABS = [
   { id: 'cancelled', label: 'Cancelled' },
 ];
 
-const formatStatus = (s) => (s ? s.split('_').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') : 'Unknown');
-const formatDateTime = (v) => {
+const formatStatus = (s: string | null | undefined) => (s ? s.split('_').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') : 'Unknown');
+const formatDateTime = (v: string | null | undefined) => {
   if (!v) return '—';
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -29,30 +32,42 @@ const defaultWhen = () => {
   const d = new Date();
   d.setDate(d.getDate() + 1);
   d.setHours(9, 0, 0, 0);
-  const pad = (n) => String(n).padStart(2, '0');
+  const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T09:00`;
 };
-const emptySchedule = () => ({ farm_id: '', scheduled_at: defaultWhen(), purpose: '' });
+interface ScheduleForm {
+  farm_id: string;
+  scheduled_at: string;
+  purpose: string;
+}
+
+interface CompleteForm {
+  visit: Visit;
+  findings: string;
+  recommendations: string;
+}
+
+const emptySchedule = (): ScheduleForm => ({ farm_id: '', scheduled_at: defaultWhen(), purpose: '' });
 
 export default function Visits() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [visits, setVisits] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [visits, setVisits] = useState<Visit[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageInfo>>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState<VisitStatus | ''>('');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [counts, setCounts] = useState({});
+  const [error, setError] = useState<string | null>(null);
+  const [counts, setCounts] = useState<Record<string, number>>({});
 
-  const [farms, setFarms] = useState([]);
-  const [schedule, setSchedule] = useState(null); // form values when dialog open
-  const [completing, setCompleting] = useState(null); // { visit, findings, recommendations }
-  const [viewing, setViewing] = useState(null);
+  const [farms, setFarms] = useState<Farm[]>([]);
+  const [schedule, setSchedule] = useState<ScheduleForm | null>(null); // form values when dialog open
+  const [completing, setCompleting] = useState<CompleteForm | null>(null);
+  const [viewing, setViewing] = useState<Visit | null>(null);
   const [busy, setBusy] = useState(false);
-  const [actionId, setActionId] = useState(null);
+  const [actionId, setActionId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,7 +77,7 @@ export default function Visits() {
       setVisits(res.data);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
     } finally {
       setLoading(false);
     }
@@ -72,7 +87,7 @@ export default function Visits() {
   const loadCounts = useCallback(async () => {
     try {
       const entries = await Promise.all(
-        ['scheduled', 'in_progress', 'completed', 'cancelled'].map(async (s) => [s, (await listVisitsPage({ status: s, limit: 1 })).pagination.total || 0])
+        ['scheduled', 'in_progress', 'completed', 'cancelled'].map(async (s): Promise<[string, number]> => [s, (await listVisitsPage({ status: s, limit: 1 })).pagination.total || 0])
       );
       setCounts(Object.fromEntries(entries));
     } catch {
@@ -98,8 +113,9 @@ export default function Visits() {
     );
   }, [visits, search]);
 
-  const submitSchedule = async (e) => {
+  const submitSchedule = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!schedule) return;
     if (!schedule.farm_id) return toast.error('Please select a farm');
     if (!schedule.scheduled_at) return toast.error('Please choose a date and time');
     setBusy(true);
@@ -114,27 +130,28 @@ export default function Visits() {
       setPage(1);
       refresh();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleStart = async (visit) => {
+  const handleStart = async (visit: Visit) => {
     setActionId(visit.id);
     try {
       await startVisit(visit.id);
       toast.success('Visit started');
       refresh();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setActionId(null);
     }
   };
 
-  const submitComplete = async (e) => {
+  const submitComplete = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!completing) return;
     if (!completing.findings.trim()) return toast.error('Please record your findings');
     setBusy(true);
     try {
@@ -146,13 +163,13 @@ export default function Visits() {
       setCompleting(null);
       refresh();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCancel = async (visit) => {
+  const handleCancel = async (visit: Visit) => {
     const ok = await confirm(`Cancel visit ${visit.visit_number || ''} to ${visit.farm?.farmName || 'this farm'}?`, {
       title: 'Cancel visit',
       confirmLabel: 'Cancel visit',
@@ -165,7 +182,7 @@ export default function Visits() {
       toast.success('Visit cancelled');
       refresh();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setActionId(null);
     }
@@ -316,14 +333,14 @@ export default function Visits() {
       {viewing && (
         <Dialog title={`Visit ${viewing.visit_number || ''}`} subtitle={viewing.farm?.farmName} onClose={() => setViewing(null)}>
           <dl className="space-y-3 text-sm">
-            {[
+            {([
               ['Status', <Badge key="s" tone={STATUS_TONE[viewing.status]}>{formatStatus(viewing.status)}</Badge>],
               ['Scheduled', formatDateTime(viewing.scheduled_at)],
               ['Completed', formatDateTime(viewing.completed_at)],
               ['Purpose', viewing.purpose || '—'],
               ['Findings', viewing.findings || '—'],
               ['Recommendations', viewing.recommendations || '—'],
-            ].map(([k, val]) => (
+            ] as [string, ReactNode][]).map(([k, val]) => (
               <div key={k}>
                 <dt className="font-medium text-slate-500">{k}</dt>
                 <dd className="mt-0.5 whitespace-pre-wrap text-slate-900">{val}</dd>

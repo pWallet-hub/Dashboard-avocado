@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { LogIn, Loader2 } from "lucide-react";
 import AuthShell, { authInput, authButton, AuthMessage } from '../../components/Layout/AuthShell';
@@ -42,7 +42,7 @@ function Login() {
     return true;
   };
   
-  const handleLogin = async (e) => {
+  const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLoading(true);
     setMessage('');
@@ -87,7 +87,8 @@ function Login() {
       const rolePath = response.user.role.replace('_', '-');
       navigate(`/dashboard/${rolePath}`);
     } catch (error) {
-      setMessage(error.message || 'Login failed. Please check your credentials.');
+      const err = error as Error;
+      setMessage(err.message || 'Login failed. Please check your credentials.');
     } finally {
       setLoading(false);
     }

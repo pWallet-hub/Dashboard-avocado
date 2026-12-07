@@ -1,16 +1,24 @@
 // Shared bits for agent pages that file service requests on a farmer's behalf.
 import { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
-import { listFarmers } from '../../services/usersService';
+import { listFarmers, type FarmerUser } from '../../services/usersService';
+import type { ApiError } from '../../services/apiClient';
 import { Field, inputClass } from '../../components/Ui/kit';
+import type { FarmerLocation, LocationKey } from './agentHelpers';
 
 
 /** Searchable farmer select. onChange receives the full farmer object (or null). */
-export function FarmerPicker({ value, onChange, required }) {
+export interface FarmerPickerProps {
+  value: FarmerUser | null;
+  onChange: (farmer: FarmerUser | null) => void;
+  required?: boolean;
+}
+
+export function FarmerPicker({ value, onChange, required }: FarmerPickerProps) {
   const [search, setSearch] = useState('');
-  const [farmers, setFarmers] = useState([]);
+  const [farmers, setFarmers] = useState<FarmerUser[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -21,7 +29,7 @@ export function FarmerPicker({ value, onChange, required }) {
         const res = await listFarmers({ limit: 100, search: search.trim() || undefined });
         if (!cancelled) setFarmers(res?.data || []);
       } catch (err) {
-        if (!cancelled) setError(err.message);
+        if (!cancelled) setError((err as ApiError).message);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -63,11 +71,19 @@ export function FarmerPicker({ value, onChange, required }) {
 }
 
 /** Editable province/district/sector/cell/village inputs. */
-export function LocationFields({ value, onChange, requireProvince = true }) {
-  const set = (k, v) => onChange({ ...value, [k]: v });
+export interface LocationFieldsProps {
+  value: FarmerLocation;
+  onChange: (location: FarmerLocation) => void;
+  requireProvince?: boolean;
+}
+
+const LOCATION_KEYS: LocationKey[] = ['province', 'district', 'sector', 'cell', 'village'];
+
+export function LocationFields({ value, onChange, requireProvince = true }: LocationFieldsProps) {
+  const set = (k: LocationKey, v: string) => onChange({ ...value, [k]: v });
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      {['province', 'district', 'sector', 'cell', 'village'].map((k) => (
+      {LOCATION_KEYS.map((k) => (
         <Field key={k} label={k.charAt(0).toUpperCase() + k.slice(1)} required={k === 'province' && requireProvince}>
           <input className={inputClass} value={value[k] || ''} onChange={(e) => set(k, e.target.value)} required={k === 'province' && requireProvince} />
         </Field>

@@ -1,9 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BadgeCheck, CheckCircle2, AlertTriangle, Save, Search, ShieldCheck, ExternalLink } from 'lucide-react';
-import ParcelEditor, { ringToGeoJson, geoJsonToRing, areaSqm } from './ParcelEditor';
+import ParcelEditor, { ringToGeoJson, geoJsonToRing, areaSqm, type LatLngPoint } from './ParcelEditor';
 import { Button, Field, inputClass, Badge, Spinner, ErrorState } from '../Ui/kit';
 import { useToast } from '../Ui/Toast';
-import { getFarmLand, saveFarmLand, verifyFarmLand, checkUpi, looksLikeUpi, formatArea, RWASIS_PORTAL_URL } from '../../services/landService';
+import {
+  getFarmLand, saveFarmLand, verifyFarmLand, checkUpi, looksLikeUpi, formatArea, RWASIS_PORTAL_URL,
+  type FarmLand, type FarmLandInput, type LatLngRing, type SavedFarmLand, type UpiCheck, type VerifiedFarmLand,
+} from '../../services/landService';
+
+interface GeoValue {
+  point: LatLngPoint | null;
+  ring: LatLngRing;
+}
+
+/** A finished check, or the error it failed with. */
+type UpiCheckState = (UpiCheck & { error?: undefined }) | { error: string };
+const checkFailed = (c: UpiCheckState): c is { error: string } => Boolean(c.error);
+
+export interface LandEditorProps {
+  farmId: string;
+  /** Staff: show "Mark verified". */
+  canVerify?: boolean;
+  /** Called with the saved (or verified) land record. */
+  onSaved?: (land: SavedFarmLand | VerifiedFarmLand) => void;
+  mapHeight?: number | string;
+}
 
 const LAND_USES = ['Agriculture', 'Agroforestry', 'Residential & agriculture', 'Forestry', 'Other'];
 const TENURES = ['Freehold (owned)', 'Emphyteutic lease', 'Rented / leased', 'Family / customary', 'Cooperative', 'Other'];
@@ -13,16 +34,16 @@ const TENURES = ['Freehold (owned)', 'Emphyteutic lease', 'Rented / leased', 'Fa
  * the land registry when connected), land use, tenure, GPS point and boundary.
  * Staff (`canVerify`) can stamp the record as verified after a field visit.
  */
-export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeight = 420 }) {
+export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeight = 420 }: LandEditorProps) {
   const toast = useToast();
-  const [land, setLand] = useState(null);
+  const [land, setLand] = useState<FarmLand | null>(null);
   const [form, setForm] = useState({ upi: '', land_use: '', land_tenure: '' });
-  const [geo, setGeo] = useState({ point: null, ring: [] });
-  const [upiCheck, setUpiCheck] = useState(null);
+  const [geo, setGeo] = useState<GeoValue>({ point: null, ring: [] });
+  const [upiCheck, setUpiCheck] = useState<UpiCheckState | null>(null);
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [warnings, setWarnings] = useState([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [loadError, setLoadError] = useState('');
 
   const load = useCallback(async () => {
@@ -31,11 +52,12 @@ export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeig
       const l = await getFarmLand(farmId);
       setLand(l);
       setForm({ upi: l.upi || '', land_use: l.land_use || '', land_tenure: l.land_tenure || '' });
-      setGeo({ point: l.latitude != null ? { lat: l.latitude, lng: l.longitude } : null, ring: geoJsonToRing(l.parcel_boundary) });
+      // latitude and longitude are saved together, so longitude is set whenever latitude is.
+      setGeo({ point: l.latitude != null ? { lat: l.latitude, lng: l.longitude as number } : null, ring: geoJsonToRing(l.parcel_boundary) });
       setUpiCheck(null);
       setWarnings((l.checks || []).filter((c) => c.code !== 'not_on_map').map((c) => c.message));
     } catch (e) {
-      setLoadError(e.message);
+      setLoadError((e as Error).message);
     }
   }, [farmId]);
 
@@ -64,7 +86,7 @@ export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeig
     try {
       setUpiCheck(await checkUpi(form.upi));
     } catch (e) {
-      setUpiCheck({ error: e.message });
+      setUpiCheck({ error: (e as Error).message });
     } finally {
       setChecking(false);
     }
@@ -81,7 +103,7 @@ export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeig
     }
     setSaving(true);
     try {
-      const payload = {
+      const payload: FarmLandInput = {
         upi: form.upi.trim() || null,
         land_use: form.land_use || null,
         land_tenure: form.land_tenure || null,
@@ -97,7 +119,7 @@ export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeig
       toast.success('Land details saved');
       onSaved?.(saved);
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setSaving(false);
     }
@@ -111,7 +133,7 @@ export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeig
       toast.success(v.registry_status === 'disabled' ? 'Marked as verified (field check)' : 'Verified against the land registry');
       onSaved?.(v);
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setVerifying(false);
     }
@@ -167,7 +189,7 @@ export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeig
 
       {upiCheck && (
         <div className={`rounded-xl p-3 text-sm ${upiCheck.error ? 'bg-rose-50 text-rose-700' : 'bg-slate-50 text-slate-700'}`}>
-          {upiCheck.error ? (
+          {checkFailed(upiCheck) ? (
             upiCheck.error
           ) : (
             <div className="space-y-1">
@@ -175,7 +197,7 @@ export default function LandEditor({ farmId, canVerify = false, onSaved, mapHeig
                 <CheckCircle2 className="h-4 w-4" /> Valid UPI {upiCheck.parsed.normalized} — {upiCheck.parsed.district}, {upiCheck.parsed.province}{' '}
                 (sector code {upiCheck.parsed.sector_code}, cell code {upiCheck.parsed.cell_code}, parcel {upiCheck.parsed.parcel_number})
               </p>
-              {upiCheck.in_use_by?.some((f) => f.id !== farmId && !f.own) && (
+              {upiCheck.in_use_by?.some((f) => f.id !== farmId && !(f as { own?: boolean }).own) && (
                 <p className="flex items-center gap-1.5 text-amber-700"><AlertTriangle className="h-4 w-4" /> Already registered to another farm in the system.</p>
               )}
               <p className="text-xs text-slate-500">

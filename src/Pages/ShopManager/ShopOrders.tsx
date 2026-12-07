@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ShoppingCart, Search, Plus, RefreshCw, Eye, XCircle, ArrowRight } from 'lucide-react';
-import { updateOrder, updateOrderStatus } from '../../services/orderService';
-import { getShopCustomers } from '../../services/marketStorageService';
+import { updateOrder, updateOrderStatus, type Order, type OrderStatus, type PaymentStatus } from '../../services/orderService';
+import { getShopCustomers, type Customer } from '../../services/marketStorageService';
+import type { Product } from '../../services/productsService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
@@ -15,9 +16,11 @@ import {
 import OrderForm from './OrderForm';
 
 const PAGE_SIZE = 15;
-const NEXT_STATUS = { pending: 'confirmed', confirmed: 'processing', processing: 'shipped', shipped: 'delivered' };
-const NEXT_LABEL = { confirmed: 'Confirm order', processing: 'Start processing', shipped: 'Mark shipped', delivered: 'Mark delivered' };
-const CANCELLABLE = ['pending', 'confirmed', 'processing'];
+const NEXT_STATUS: Record<string, OrderStatus> = { pending: 'confirmed', confirmed: 'processing', processing: 'shipped', shipped: 'delivered' };
+const NEXT_LABEL: Record<string, string> = { confirmed: 'Confirm order', processing: 'Start processing', shipped: 'Mark shipped', delivered: 'Mark delivered' };
+const CANCELLABLE: OrderStatus[] = ['pending', 'confirmed', 'processing'];
+
+type OrderTab = 'open' | 'all' | OrderStatus;
 
 const ShopOrders = () => {
   const toast = useToast();
@@ -25,16 +28,16 @@ const ShopOrders = () => {
   const shopState = useMyShop();
   const { shop } = shopState;
 
-  const [orders, setOrders] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [tab, setTab] = useState('open');
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<OrderTab>('open');
   const [payment, setPayment] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -61,12 +64,12 @@ const ShopOrders = () => {
 
   const productIds = useMemo(() => new Set(products.map((p) => p.id)), [products]);
   const customerName = useCallback(
-    (o) => customers.find((c) => c.id === o.customer_id)?.name || o.shipping_address?.full_name || 'Customer',
+    (o: Order) => customers.find((c) => c.id === o.customer_id)?.name || o.shipping_address?.full_name || 'Customer',
     [customers]
   );
 
   const counts = useMemo(() => {
-    const c = { open: 0, all: orders.length };
+    const c: Record<string, number> = { open: 0, all: orders.length };
     orders.forEach((o) => { c[o.status] = (c[o.status] || 0) + 1; if (OPEN_ORDER_STATUSES.includes(o.status)) c.open += 1; });
     return c;
   }, [orders]);
@@ -86,9 +89,10 @@ const ShopOrders = () => {
   const rows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const selected = orders.find((o) => o.id === selectedId) || null;
 
-  const replace = (updated) => setOrders((os) => os.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+  /** updateOrderStatus may answer { success: true } without the order; then nothing matches. */
+  const replace = (updated: Order | { success: true }) => setOrders((os) => os.map((o) => ('id' in updated && o.id === updated.id ? { ...o, ...updated } : o)));
 
-  const changeStatus = async (order, status) => {
+  const changeStatus = async (order: Order, status: OrderStatus) => {
     if (status === 'cancelled') {
       const ok = await confirm(`Cancel order ${order.order_number}? The customer's order will be closed.`, { confirmLabel: 'Cancel order' });
       if (!ok) return;
@@ -104,7 +108,7 @@ const ShopOrders = () => {
     }
   };
 
-  const changePayment = async (order, payment_status) => {
+  const changePayment = async (order: Order, payment_status: PaymentStatus) => {
     if (payment_status === order.payment_status) return;
     setBusy(true);
     try {
@@ -211,7 +215,7 @@ const ShopOrders = () => {
               <div><p className="text-xs text-slate-500">Status</p><OrderStatusBadge status={selected.status} /></div>
               <div><p className="text-xs text-slate-500">Payment method</p><p className="text-sm font-medium text-slate-900">{humanize(selected.payment_method)}</p></div>
               <Field label="Payment status">
-                <select className={inputClass} value={selected.payment_status} disabled={busy} onChange={(e) => changePayment(selected, e.target.value)}>
+                <select className={inputClass} value={selected.payment_status} disabled={busy} onChange={(e) => changePayment(selected, e.target.value as PaymentStatus)}>
                   {PAYMENT_STATUSES.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
                 </select>
               </Field>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { GraduationCap, Plus, Pencil, Trash2, Archive, Send, RefreshCw, Eye } from 'lucide-react';
 import {
   CONTENT_TYPES,
@@ -8,42 +8,61 @@ import {
   deleteTraining,
   publishTraining,
   archiveTraining,
+  type TrainingContent,
+  type TrainingContentType,
+  type TrainingInput,
+  type TrainingStatus,
 } from '../../services/trainingService';
+import type { PaginationMeta } from '../../services/productsService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,
+  type TabItem, type Tone,
 } from '../../components/Ui/kit';
 
-const TYPE_LABELS = { article: 'Article', video: 'Video', guide: 'Guide', checklist: 'Checklist', faq: 'FAQ' };
-const STATUS_TONES = { draft: 'amber', published: 'brand', archived: 'slate' };
+const TYPE_LABELS: Record<TrainingContentType, string> = { article: 'Article', video: 'Video', guide: 'Guide', checklist: 'Checklist', faq: 'FAQ' };
+const STATUS_TONES: Record<TrainingStatus, Tone> = { draft: 'amber', published: 'brand', archived: 'slate' };
 const PAGE_SIZE = 50;
 
-const emptyForm = { title: '', description: '', content: '', content_type: 'article', category: '', tags: '' };
-const label = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '—');
-const formatDate = (v) => {
+interface TrainingForm {
+  title: string;
+  description: string;
+  content: string;
+  content_type: TrainingContentType;
+  category: string;
+  tags: string;
+}
+
+type StatusTab = 'all' | TrainingStatus;
+type TrainingAction = 'publish' | 'archive' | 'delete';
+
+const emptyForm: TrainingForm = { title: '', description: '', content: '', content_type: 'article', category: '', tags: '' };
+const label = (s: string | null | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '—');
+const formatDate = (v: string | null | undefined) => {
   if (!v) return '—';
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 };
-const isUrl = (s) => /^https?:\/\/\S+$/i.test((s || '').trim());
+const isUrl = (s: string | null | undefined) => /^https?:\/\/\S+$/i.test((s || '').trim());
 
 const Training = () => {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [items, setItems] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [items, setItems] = useState<TrainingContent[]>([]);
+  const [pagination, setPagination] = useState<Partial<PaginationMeta>>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
-  const [statusTab, setStatusTab] = useState('all');
+  const [statusTab, setStatusTab] = useState<StatusTab>('all');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const [form, setForm] = useState(null); // { id?, values }
+  const [form, setForm] = useState<{ id?: string; values: TrainingForm } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [view, setView] = useState(null);
-  const [busyId, setBusyId] = useState(null);
+  const [view, setView] = useState<TrainingContent | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -53,7 +72,7 @@ const Training = () => {
       setItems(res.data);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
       setItems([]);
     } finally {
       setLoading(false);
@@ -64,7 +83,7 @@ const Training = () => {
     load();
   }, [load]);
 
-  const openForm = (item) => {
+  const openForm = (item: TrainingContent | null) => {
     setForm(
       item
         ? {
@@ -81,16 +100,17 @@ const Training = () => {
         : { values: { ...emptyForm } }
     );
   };
-  const setValue = (k, v) => setForm((f) => ({ ...f, values: { ...f.values, [k]: v } }));
+  const setValue = (k: keyof TrainingForm, v: string) => setForm((f) => f && ({ ...f, values: { ...f.values, [k]: v } }));
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!form) return;
     const v = form.values;
     if (!v.title.trim() || !v.content.trim()) {
       toast.error('Title and content are required');
       return;
     }
-    const payload = {
+    const payload: TrainingInput = {
       title: v.title.trim(),
       description: v.description.trim() || null,
       content: v.content.trim(),
@@ -110,13 +130,13 @@ const Training = () => {
       setForm(null);
       load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setSaving(false);
     }
   };
 
-  const runAction = async (item, action) => {
+  const runAction = async (item: TrainingContent, action: TrainingAction) => {
     if (action === 'delete') {
       const ok = await confirm(`Delete “${item.title}”? This cannot be undone.`, { title: 'Delete training content', confirmLabel: 'Delete' });
       if (!ok) return;
@@ -134,15 +154,15 @@ const Training = () => {
       if (action === 'delete' && items.length === 1 && page > 1) setPage(page - 1);
       else load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusyId(null);
     }
   };
 
-  const counts = items.reduce((acc, i) => ({ ...acc, [i.status]: (acc[i.status] || 0) + 1 }), {});
+  const counts = items.reduce<Partial<Record<TrainingStatus, number>>>((acc, i) => ({ ...acc, [i.status]: (acc[i.status] || 0) + 1 }), {});
   const visible = statusTab === 'all' ? items : items.filter((i) => i.status === statusTab);
-  const tabs = [
+  const tabs: TabItem<StatusTab>[] = [
     { id: 'all', label: 'All', count: items.length },
     { id: 'draft', label: 'Drafts', count: counts.draft || 0 },
     { id: 'published', label: 'Published', count: counts.published || 0 },
@@ -207,7 +227,7 @@ const Training = () => {
                 </tr>
               ))}
             </Table>
-            {pagination.totalPages > 1 && <Pagination page={page} totalPages={pagination.totalPages} total={pagination.total} onChange={setPage} />}
+            {(pagination.totalPages ?? 0) > 1 && <Pagination page={page} totalPages={pagination.totalPages} total={pagination.total} onChange={setPage} />}
           </>
         )}
       </Card>
@@ -261,7 +281,7 @@ const Training = () => {
               <input className={inputClass} value={form.values.title} onChange={(e) => setValue('title', e.target.value)} maxLength={200} required />
             </Field>
             <Field label="Type" required>
-              <select className={inputClass} value={form.values.content_type} onChange={(e) => setValue('content_type', e.target.value)}>
+              <select className={inputClass} value={form.values.content_type} onChange={(e) => setValue('content_type', e.target.value as TrainingContentType)}>
                 {CONTENT_TYPES.map((t) => <option key={t} value={t}>{TYPE_LABELS[t] || t}</option>)}
               </select>
             </Field>

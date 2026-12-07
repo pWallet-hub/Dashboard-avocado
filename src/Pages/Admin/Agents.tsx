@@ -1,28 +1,51 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { Link } from 'react-router-dom';
 import { UserCheck, Plus, Search, Eye, Pencil, Trash2, Power, IdCard, Users as UsersIcon, ClipboardCheck, MapPinned, KeyRound } from 'lucide-react';
-import { listUsersPage, createAgent, updateUser, deleteUser, updateUserStatus } from '../../services/usersService';
-import { getAgentProfileById, updateAgentProfileById } from '../../services/agent-information';
-import { getAgentAnalytics } from '../../services/analyticsService';
+import {
+  listUsersPage, createAgent, updateUser, deleteUser, updateUserStatus,
+  type AgentCreate, type AgentUser, type CreatedUser, type Pagination as PageInfo, type UserStatus, type UserUpdate,
+} from '../../services/usersService';
+import { getAgentProfileById, updateAgentProfileById, type AgentInformation, type AgentProfile, type AgentProfileInput } from '../../services/agent-information';
+import { getAgentAnalytics, type AgentPerformance } from '../../services/analyticsService';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import TerritoryDialog from '../../components/Agents/TerritoryDialog';
-import { describeArea } from '../../utils/rwandaLocations';
+import { describeArea, type AreaDescription } from '../../utils/rwandaLocations';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
 } from '../../components/Ui/kit';
 
 const PAGE_SIZE = 15;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const errMsg = (e, fallback) => e?.response?.data?.errors?.[0]?.msg || e?.response?.data?.message || e?.message || fallback;
-const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : '—');
+/** Error shape this page reads: an ApiError whose envelope may carry express-validator style errors. */
+type ErrorLike = { message?: string; response?: { data?: { errors?: Array<{ msg?: string }>; message?: string } } } | null | undefined;
+const errMsg = (e: unknown, fallback: string): string => {
+  const err = e as ErrorLike;
+  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
+};
+const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleDateString() : '—');
 
 const emptyAgent = () => ({
   full_name: '', email: '', phone: '', province: '', district: '', sector: '', specialization: '', experience: '', certification: '',
 });
+type AgentForm = ReturnType<typeof emptyAgent>;
+type AgentStats = Partial<AgentPerformance['stats']>;
 
-function useDebounced(value, delay = 350) {
+type AgentDialog =
+  | { type: 'create' }
+  | { type: 'edit'; agent: AgentUser }
+  | { type: 'view'; agent: AgentUser; loading?: boolean; detail?: AgentInformation | null; error?: string }
+  | { type: 'created'; user: CreatedUser };
+
+interface Counts {
+  all: number;
+  active: number;
+  visits: number;
+  requests: number;
+}
+
+function useDebounced<T>(value: T, delay = 350): T {
   const [v, setV] = useState(value);
   useEffect(() => {
     const t = setTimeout(() => setV(value), delay);
@@ -31,14 +54,23 @@ function useDebounced(value, delay = 350) {
   return v;
 }
 
-const Select = ({ value, onChange, options, placeholder, ...rest }) => (
+type SelectOption = string | { value: string; label: string };
+
+interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange'> {
+  value: string;
+  onChange: (value: string) => void;
+  options: SelectOption[];
+  placeholder?: string;
+}
+
+const Select = ({ value, onChange, options, placeholder, ...rest }: SelectProps) => (
   <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)} {...rest}>
     {placeholder !== undefined && <option value="">{placeholder}</option>}
     {options.map((o) => (typeof o === 'string' ? <option key={o} value={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>))}
   </select>
 );
 
-const Detail = ({ label, value }) => (
+const Detail = ({ label, value }: { label: ReactNode; value: ReactNode }) => (
   <div>
     <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
     <dd className="mt-0.5 text-sm text-slate-900">{value === null || value === undefined || value === '' ? '—' : value}</dd>
@@ -49,28 +81,29 @@ export default function Agents() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [rows, setRows] = useState<AgentUser[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageInfo>>({});
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounced(search);
   const [status, setStatus] = useState('');
-  const [counts, setCounts] = useState(null);
-  const [perf, setPerf] = useState({}); // agentId -> stats from /analytics/agents
+  const [counts, setCounts] = useState<Counts | null>(null);
+  const [perf, setPerf] = useState<Record<string, AgentStats>>({}); // agentId -> stats from /analytics/agents
 
-  const [dialog, setDialog] = useState(null);
-  const [form, setForm] = useState(emptyAgent);
+  const [dialog, setDialog] = useState<AgentDialog | null>(null);
+  const [form, setForm] = useState<AgentForm>(emptyAgent);
   const [saving, setSaving] = useState(false);
-  const [areaFor, setAreaFor] = useState(null); // agent whose area is being assigned
+  const [areaFor, setAreaFor] = useState<AgentUser | null>(null); // agent whose area is being assigned
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await listUsersPage('agents', { page, limit: PAGE_SIZE, search: debouncedSearch, status });
-      setRows(res.data);
+      const res = await listUsersPage('agents', { page, limit: PAGE_SIZE, search: debouncedSearch, status: (status || undefined) as UserStatus | undefined });
+      // /users/agents sends agents with their AgentProfile fields flattened on; the service types the list as User[].
+      setRows(res.data as AgentUser[]);
       setPagination(res.pagination);
     } catch (e) {
       setError(errMsg(e, 'Failed to load agents'));
@@ -87,7 +120,7 @@ export default function Agents() {
         getAgentAnalytics().catch(() => []),
       ]);
       const list = Array.isArray(analytics) ? analytics : [];
-      const map = {};
+      const map: Record<string, AgentStats> = {};
       list.forEach((a) => { map[a.id] = a.stats || {}; });
       setPerf(map);
       setCounts({
@@ -106,11 +139,11 @@ export default function Agents() {
   useEffect(() => { setPage(1); }, [debouncedSearch, status]);
 
   const refresh = () => { load(); loadSummary(); };
-  const setField = (k) => (v) => setForm((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}) }));
+  const setField = (k: keyof AgentForm) => (v: string) => setForm((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}) }));
 
   const openCreate = () => { setForm(emptyAgent()); setDialog({ type: 'create' }); };
 
-  const openView = async (agent) => {
+  const openView = async (agent: AgentUser) => {
     setDialog({ type: 'view', agent, loading: true });
     try {
       const detail = await getAgentProfileById(agent.id);
@@ -120,7 +153,7 @@ export default function Agents() {
     }
   };
 
-  const openEdit = (agent) => {
+  const openEdit = (agent: AgentUser) => {
     setForm({
       ...emptyAgent(),
       full_name: agent.full_name || '', email: agent.email || '', phone: agent.phone || '',
@@ -131,24 +164,26 @@ export default function Agents() {
     setDialog({ type: 'edit', agent });
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The form is only rendered for these two dialogs.
+    if (dialog?.type !== 'create' && dialog?.type !== 'edit') return;
     if (form.full_name.trim().length < 2) { toast.error('Full name must be at least 2 characters'); return; }
     if (dialog.type === 'create' && !EMAIL_RE.test(form.email.trim())) { toast.error('Enter a valid email address'); return; }
     setSaving(true);
     try {
       if (dialog.type === 'create') {
-        const payload = { full_name: form.full_name.trim(), email: form.email.trim() };
-        ['phone', 'province', 'district', 'sector'].forEach((k) => { if (form[k].trim()) payload[k] = form[k].trim(); });
+        const payload: AgentCreate = { full_name: form.full_name.trim(), email: form.email.trim() };
+        (['phone', 'province', 'district', 'sector'] as const).forEach((k) => { if (form[k].trim()) payload[k] = form[k].trim(); });
         const created = await createAgent(payload);
         const extra = { specialization: form.specialization.trim(), experience: form.experience.trim(), certification: form.certification.trim() };
         if (Object.values(extra).some(Boolean) && created?.id) {
-          await updateAgentProfileById(created.id, Object.fromEntries(Object.entries(extra).filter(([, v]) => v)));
+          await updateAgentProfileById(created.id, Object.fromEntries(Object.entries(extra).filter(([, v]) => v)) as AgentProfileInput);
         }
         toast.success('Agent created');
         setDialog({ type: 'created', user: created });
       } else {
-        const account = { full_name: form.full_name.trim() };
+        const account: UserUpdate = { full_name: form.full_name.trim() };
         if (form.phone.trim()) account.phone = form.phone.trim();
         await updateUser(dialog.agent.id, account);
         await updateAgentProfileById(dialog.agent.id, {
@@ -166,8 +201,8 @@ export default function Agents() {
     }
   };
 
-  const toggleStatus = async (agent) => {
-    const next = agent.status === 'active' ? 'inactive' : 'active';
+  const toggleStatus = async (agent: AgentUser) => {
+    const next: UserStatus = agent.status === 'active' ? 'inactive' : 'active';
     const ok = await confirm(`${next === 'inactive' ? 'Deactivate' : 'Reactivate'} ${agent.full_name}?${next === 'inactive' ? ' They will no longer be able to sign in.' : ''}`, {
       confirmLabel: next === 'inactive' ? 'Deactivate' : 'Reactivate', danger: next === 'inactive',
     });
@@ -181,7 +216,7 @@ export default function Agents() {
     }
   };
 
-  const remove = async (agent) => {
+  const remove = async (agent: AgentUser) => {
     const ok = await confirm(`Delete ${agent.full_name}? This permanently removes the account and cannot be undone.`, { confirmLabel: 'Delete' });
     if (!ok) return;
     try {
@@ -194,16 +229,16 @@ export default function Agents() {
     }
   };
 
-  const text = (k, label, props = {}) => (
+  const text = (k: keyof AgentForm, label: string, props: InputHTMLAttributes<HTMLInputElement> = {}) => (
     <Field label={label} required={props.required}>
       <input className={inputClass} value={form[k]} onChange={(e) => setField(k)(e.target.value)} {...props} />
     </Field>
   );
 
   const hasFilters = debouncedSearch || status;
-  const d = dialog?.detail;
-  const dp = d?.agent_profile || {};
-  const stats = dialog?.agent ? perf[dialog.agent.id] : null;
+  const d = dialog?.type === 'view' ? dialog.detail : undefined;
+  const dp: Partial<AgentProfile> = d?.agent_profile || {};
+  const stats = dialog?.type === 'edit' || dialog?.type === 'view' ? perf[dialog.agent.id] : null;
 
   return (
     <Page>
@@ -253,7 +288,7 @@ export default function Agents() {
                   <Td className="whitespace-normal">
                     <button type="button" onClick={() => setAreaFor(a)} className="text-left hover:underline">
                       {Array.isArray(a.territory) && a.territory.length
-                        ? <span className="text-slate-800">{a.territory.map(describeArea).join('; ')}</span>
+                        ? <span className="text-slate-800">{(a.territory as (AreaDescription | string)[]).map(describeArea).join('; ')}</span>
                         : <Badge tone="amber">No area — assign</Badge>}
                     </button>
                   </Td>
@@ -336,7 +371,7 @@ export default function Agents() {
                 <Detail label="Phone" value={dialog.agent.phone} />
                 <Detail label="Joined" value={fmtDate(dialog.agent.created_at)} />
                 <Detail label="Area" value={[dp.sector ?? dialog.agent.sector, dp.district ?? dialog.agent.district, dp.province ?? dialog.agent.province].filter(Boolean).join(', ')} />
-                <Detail label="Area served" value={(dp.territory ?? dialog.agent.territory ?? []).map(describeArea).join('; ') || 'None assigned'} />
+                <Detail label="Area served" value={((dp.territory ?? dialog.agent.territory ?? []) as (AreaDescription | string)[]).map(describeArea).join('; ') || 'None assigned'} />
                 <Detail label="Specialization" value={dp.specialization ?? dialog.agent.specialization} />
                 <Detail label="Experience" value={dp.experience ?? dialog.agent.experience} />
                 <Detail label="Certification" value={dp.certification ?? dialog.agent.certification} />

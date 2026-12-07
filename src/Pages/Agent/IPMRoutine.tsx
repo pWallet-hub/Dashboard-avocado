@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Bug, Send, ClipboardList } from 'lucide-react';
-import { createIPMRoutineRequest, listServiceRequestsForAgentPage } from '../../services/serviceRequestsService';
+import {
+  createIPMRoutineRequest, listServiceRequestsForAgentPage, type IPMRoutineDetails, type ServiceRequest,
+} from '../../services/serviceRequestsService';
+import type { FarmerUser } from '../../services/usersService';
+import type { ApiError } from '../../services/apiClient';
 import { statusMeta, formatDate } from '../Admin/serviceRequests/helpers';
 import { useToast } from '../../components/Ui/Toast';
 import {
@@ -23,13 +27,38 @@ const DISEASES = [
 const METHODS = ['Monitoring & scouting', 'Cultural control', 'Mechanical / traps', 'Biological control', 'Chemical (targeted)', 'Orchard sanitation', 'Pruning'];
 
 const today = () => new Date().toISOString().slice(0, 10);
-const emptyForm = () => ({
+interface RoutineForm {
+  scheduledDate: string;
+  followUpDate: string;
+  farmSize: string;
+  targetArea: string;
+  laborRequired: string;
+  severity: string;
+  pestType: string[];
+  ipmMethod: string[];
+  chemicalsNeeded: string;
+  equipmentNeeded: string;
+  preventiveMeasures: string;
+  specialInstructions: string;
+  notes: string;
+}
+
+/** Form fields that hold a list of chips. */
+type ListKey = 'pestType' | 'ipmMethod';
+
+const emptyForm = (): RoutineForm => ({
   scheduledDate: '', followUpDate: '', farmSize: '', targetArea: '', laborRequired: '', severity: 'medium',
   pestType: [], ipmMethod: [], chemicalsNeeded: '', equipmentNeeded: '', preventiveMeasures: '', specialInstructions: '', notes: '',
 });
-const splitList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+const splitList = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
-const Chips = ({ options, value, onToggle }) => (
+interface ChipsProps {
+  options: string[];
+  value: string[];
+  onToggle: (option: string) => void;
+}
+
+const Chips = ({ options, value, onToggle }: ChipsProps) => (
   <div className="flex flex-wrap gap-2">
     {options.map((o) => {
       const on = value.includes(o);
@@ -56,36 +85,36 @@ const Chips = ({ options, value, onToggle }) => (
 export default function IPMRoutine() {
   const toast = useToast();
   const me = localStorage.getItem('id');
-  const [farmer, setFarmer] = useState(null);
+  const [farmer, setFarmer] = useState<FarmerUser | null>(null);
   const [location, setLocation] = useState(farmerLocation(null));
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
-  const [recent, setRecent] = useState([]);
+  const [recent, setRecent] = useState<ServiceRequest[]>([]);
   const [recentLoading, setRecentLoading] = useState(true);
-  const [recentError, setRecentError] = useState(null);
+  const [recentError, setRecentError] = useState<string | null>(null);
 
   const loadRecent = useCallback(async () => {
     setRecentLoading(true);
     setRecentError(null);
     try {
-      setRecent((await listServiceRequestsForAgentPage(me, { service_type: 'ipm_routine', limit: 5 })).data);
+      setRecent((await listServiceRequestsForAgentPage(me as string, { service_type: 'ipm_routine', limit: 5 })).data);
     } catch (err) {
-      setRecentError(err.message);
+      setRecentError((err as ApiError).message);
     } finally {
       setRecentLoading(false);
     }
   }, [me]);
   useEffect(() => { loadRecent(); }, [loadRecent]);
 
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const toggle = (k, v) => setForm((f) => ({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] }));
-  const pickFarmer = (f) => {
+  const set = <K extends keyof RoutineForm>(k: K, v: RoutineForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const toggle = (k: ListKey, v: string) => setForm((f) => ({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] }));
+  const pickFarmer = (f: FarmerUser | null) => {
     setFarmer(f);
     setLocation(farmerLocation(f));
     if (f?.farm_size && !form.farmSize) set('farmSize', String(f.farm_size));
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!farmer) return toast.error('Select the farmer this routine is for');
     if (form.pestType.length === 0) return toast.error('Select at least one pest or disease');
@@ -116,7 +145,7 @@ export default function IPMRoutine() {
       setForm(emptyForm());
       loadRecent();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setSaving(false);
     }
@@ -205,7 +234,7 @@ export default function IPMRoutine() {
           <Table head={['Request', 'Targets', 'Scheduled', 'Status']}>
             {recent.map((r) => {
               const st = statusMeta(r.status);
-              const d = r.ipm_routine_details || {};
+              const d: Partial<IPMRoutineDetails> = r.ipm_routine_details || {};
               return (
                 <tr key={r.id}>
                   <Td className="font-medium text-slate-900">{r.request_number}</Td>

@@ -1,4 +1,5 @@
-import apiClient, { extractData } from './apiClient';
+import apiClient, { extractData, type ApiError } from './apiClient';
+import type { PaginationMeta } from './productsService';
 
 /**
  * Reports Service
@@ -14,14 +15,114 @@ import apiClient, { extractData } from './apiClient';
  * - POST   /reports/{id}/attachments  Upload file attachments to a report
  */
 
-const REPORT_TYPES = ['inspection', 'audit', 'assessment', 'survey', 'other'];
-const STATUSES = ['pending', 'in_progress', 'completed', 'cancelled'];
-const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+/** ISO 8601 timestamp as sent by the API. */
+type Timestamp = string;
+
+export type ReportType = 'inspection' | 'audit' | 'assessment' | 'survey' | 'other';
+export type ReportStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled';
+export type ReportPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+/** Stored as JSON: this app sends a plain string; the schema documents { lat, lng, address }. */
+export type ReportLocation = string | { lat?: number; lng?: number; address?: string };
+
+/** Types mirror dash-api src/routes/reports.ts (reportSelect) and the Report model. */
+export interface Report {
+  id: string;
+  title: string;
+  description: string;
+  report_type: ReportType;
+  status: ReportStatus;
+  priority: ReportPriority;
+  agent_id: string;
+  farmer_id: string | null;
+  scheduled_date: Timestamp;
+  completed_date: Timestamp | null;
+  location: ReportLocation;
+  /** Private storage keys; download with downloadReportAttachment(id, index). */
+  attachments: string[];
+  findings: string | null;
+  recommendations: string | null;
+  notes: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  agent: { full_name: string; email: string };
+}
+
+/** Counts keyed by status / type / priority value. */
+export interface ReportStatistics {
+  total: number;
+  byStatus: Partial<Record<ReportStatus, number>>;
+  byType: Partial<Record<ReportType, number>>;
+  byPriority: Partial<Record<ReportPriority, number>>;
+}
+
+export interface ReportQuery {
+  report_type?: string;
+  status?: string;
+  agent_id?: string;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface ReportCreate {
+  title: string;
+  description: string;
+  report_type: ReportType;
+  scheduled_date: string;
+  location: string;
+  priority?: ReportPriority;
+  farmer_id?: string | null;
+  findings?: string | null;
+  recommendations?: string | null;
+  notes?: string | null;
+  /** Required when an admin creates a report; agents are assigned automatically. */
+  agent_id?: string;
+}
+
+export interface ReportUpdate {
+  title?: string;
+  description?: string;
+  report_type?: ReportType;
+  status?: ReportStatus;
+  priority?: ReportPriority;
+  farmer_id?: string | null;
+  location?: ReportLocation;
+  findings?: string | null;
+  recommendations?: string | null;
+  notes?: string | null;
+  scheduled_date?: string;
+  completed_date?: string | null;
+  /** Admins only. */
+  agent_id?: string;
+}
+
+export interface ReportExportOptions {
+  format?: 'csv' | 'json';
+  report_type?: string;
+  status?: string;
+  agent_id?: string;
+  /** created_at range */
+  from?: string;
+  to?: string;
+}
+
+type QueryParams = Record<string, string | number>;
+
+const failMessage = (error: unknown, fallback: string): string => {
+  const err = error as ApiError;
+  return err.response?.data?.message || err.message || fallback;
+};
+
+const REPORT_TYPES: string[] = ['inspection', 'audit', 'assessment', 'survey', 'other'];
+const STATUSES: string[] = ['pending', 'in_progress', 'completed', 'cancelled'];
+const PRIORITIES: string[] = ['low', 'medium', 'high', 'urgent'];
 
 // List reports. Agents only see their own reports; admins may filter by agent_id.
-export async function listReports(options = {}) {
+export async function listReports(options: ReportQuery = {}): Promise<Report[]> {
   try {
-    const params = {};
+    const params: QueryParams = {};
     if (options.report_type) params.report_type = options.report_type;
     if (options.status) params.status = options.status;
     if (options.agent_id) params.agent_id = options.agent_id;
@@ -29,25 +130,28 @@ export async function listReports(options = {}) {
     if (options.date_to) params.date_to = options.date_to;
 
     const response = await apiClient.get('/reports', { params });
-    const extractedData = extractData(response);
+    const extractedData = extractData<Report[] | { data?: unknown } | null>(response);
 
-    if (extractedData && Array.isArray(extractedData.data)) {
-      return extractedData.data;
+    if (extractedData && !Array.isArray(extractedData) && Array.isArray(extractedData.data)) {
+      return extractedData.data as Report[];
     } else if (Array.isArray(extractedData)) {
       return extractedData;
     }
     return [];
   } catch (error) {
     console.error('Error in listReports:', error);
-    throw new Error(error.response?.data?.message || error.message || 'Failed to load reports');
+    throw new Error(failMessage(error, 'Failed to load reports'));
   }
 }
 
 // Paginated variant: returns { data, pagination } (pagination = meta.pagination)
-export async function listReportsPage(options = {}) {
-  const params = {};
-  ['report_type', 'status', 'agent_id', 'date_from', 'date_to', 'page', 'limit'].forEach((k) => {
-    if (options[k]) params[k] = options[k];
+export async function listReportsPage(
+  options: ReportQuery = {}
+): Promise<{ data: Report[]; pagination: Partial<PaginationMeta> }> {
+  const params: QueryParams = {};
+  (['report_type', 'status', 'agent_id', 'date_from', 'date_to', 'page', 'limit'] as const).forEach((k) => {
+    const value = options[k];
+    if (value) params[k] = value;
   });
   try {
     const response = await apiClient.get('/reports', { params });
@@ -56,38 +160,38 @@ export async function listReportsPage(options = {}) {
       pagination: response.data?.meta?.pagination || { page: 1, totalPages: 1, total: 0 },
     };
   } catch (error) {
-    throw new Error(error.response?.data?.message || error.message || 'Failed to load reports');
+    throw new Error(failMessage(error, 'Failed to load reports'));
   }
 }
 
 // Get report statistics — counts by status, type and priority
-export async function getReportStatistics() {
+export async function getReportStatistics(): Promise<ReportStatistics> {
   try {
     const response = await apiClient.get('/reports/statistics');
-    return extractData(response);
+    return extractData<ReportStatistics>(response);
   } catch (error) {
     console.error('Error in getReportStatistics:', error);
-    throw new Error(error.response?.data?.message || error.message || 'Failed to load report statistics');
+    throw new Error(failMessage(error, 'Failed to load report statistics'));
   }
 }
 
 // Get a single report by id
-export async function getReport(reportId) {
+export async function getReport(reportId: string): Promise<Report> {
   if (!reportId) {
     throw new Error('Report ID is required');
   }
 
   try {
     const response = await apiClient.get(`/reports/${reportId}`);
-    return extractData(response);
+    return extractData<Report>(response);
   } catch (error) {
     console.error('Error in getReport:', error);
-    throw new Error(error.response?.data?.message || error.message || 'Failed to get report');
+    throw new Error(failMessage(error, 'Failed to get report'));
   }
 }
 
 // Create a report (agent is auto-assigned; admin must supply agent_id)
-export async function createReport(reportData) {
+export async function createReport(reportData: ReportCreate): Promise<Report> {
   if (!reportData || typeof reportData !== 'object') {
     throw new Error('Report data is required');
   }
@@ -112,15 +216,15 @@ export async function createReport(reportData) {
 
   try {
     const response = await apiClient.post('/reports', reportData);
-    return extractData(response);
+    return extractData<Report>(response);
   } catch (error) {
     console.error('Error in createReport:', error);
-    throw new Error(error.response?.data?.message || error.message || 'Failed to create report');
+    throw new Error(failMessage(error, 'Failed to create report'));
   }
 }
 
 // Update a report
-export async function updateReport(reportId, reportData) {
+export async function updateReport(reportId: string, reportData: ReportUpdate): Promise<Report> {
   if (!reportId) {
     throw new Error('Report ID is required');
   }
@@ -139,30 +243,33 @@ export async function updateReport(reportId, reportData) {
 
   try {
     const response = await apiClient.put(`/reports/${reportId}`, reportData);
-    return extractData(response);
+    return extractData<Report>(response);
   } catch (error) {
     console.error('Error in updateReport:', error);
-    throw new Error(error.response?.data?.message || error.message || 'Failed to update report');
+    throw new Error(failMessage(error, 'Failed to update report'));
   }
 }
 
 // Delete a report (admin)
-export async function deleteReport(reportId) {
+export async function deleteReport(reportId: string): Promise<null> {
   if (!reportId) {
     throw new Error('Report ID is required');
   }
 
   try {
     const response = await apiClient.delete(`/reports/${reportId}`);
-    return extractData(response);
+    return extractData<null>(response);
   } catch (error) {
     console.error('Error in deleteReport:', error);
-    throw new Error(error.response?.data?.message || error.message || 'Failed to delete report');
+    throw new Error(failMessage(error, 'Failed to delete report'));
   }
 }
 
 // Upload file attachments to a report (agents may only upload to reports they own)
-export async function uploadReportAttachments(reportId, files) {
+export async function uploadReportAttachments(
+  reportId: string,
+  files: File | File[]
+): Promise<{ attachments: string[]; report: Report }> {
   if (!reportId) {
     throw new Error('Report ID is required');
   }
@@ -178,17 +285,17 @@ export async function uploadReportAttachments(reportId, files) {
     const response = await apiClient.post(`/reports/${reportId}/attachments`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
-    return extractData(response);
+    return extractData<{ attachments: string[]; report: Report }>(response);
   } catch (error) {
     console.error('Error in uploadReportAttachments:', error);
-    throw new Error(error.response?.data?.message || error.message || 'Failed to upload attachments');
+    throw new Error(failMessage(error, 'Failed to upload attachments'));
   }
 }
 
 // Download one attachment (by its index in report.attachments) and trigger a browser download
-export async function downloadReportAttachment(reportId, index, filename) {
+export async function downloadReportAttachment(reportId: string, index: number, filename?: string): Promise<true> {
   try {
-    const response = await apiClient.get(`/reports/${reportId}/attachments/${index}`, { responseType: 'blob' });
+    const response = await apiClient.get<Blob>(`/reports/${reportId}/attachments/${index}`, { responseType: 'blob' });
     const url = window.URL.createObjectURL(new Blob([response.data]));
     const link = window.document.createElement('a');
     link.href = url;
@@ -199,22 +306,21 @@ export async function downloadReportAttachment(reportId, index, filename) {
     window.URL.revokeObjectURL(url);
     return true;
   } catch (error) {
-    throw new Error(error.response?.data?.message || error.message || 'Failed to download attachment');
+    throw new Error(failMessage(error, 'Failed to download attachment'));
   }
 }
 
 // Export reports as a CSV or JSON file download
-export async function exportReports(options = {}) {
+export async function exportReports(options: ReportExportOptions = {}): Promise<true> {
   try {
-    const params = {};
-    params.format = options.format === 'json' ? 'json' : 'csv';
+    const params: QueryParams & { format: 'csv' | 'json' } = { format: options.format === 'json' ? 'json' : 'csv' };
     if (options.report_type) params.report_type = options.report_type;
     if (options.status) params.status = options.status;
     if (options.agent_id) params.agent_id = options.agent_id;
     if (options.from) params.from = options.from;
     if (options.to) params.to = options.to;
 
-    const response = await apiClient.get('/reports/export', {
+    const response = await apiClient.get<Blob>('/reports/export', {
       params,
       responseType: 'blob',
     });
@@ -232,7 +338,7 @@ export async function exportReports(options = {}) {
     return true;
   } catch (error) {
     console.error('Error in exportReports:', error);
-    throw new Error(error.response?.data?.message || error.message || 'Failed to export reports');
+    throw new Error(failMessage(error, 'Failed to export reports'));
   }
 }
 

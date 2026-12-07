@@ -1,30 +1,45 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { User, Settings, LogOut, ChevronDown, Camera, Menu, ChevronRight, Bell } from 'lucide-react';
 import { getUnreadCount } from '../../services/notificationsService';
 import SettingsModal from '../Settings/SettingsModal';
-import { findActiveLink, normalizeRole, ROLE_LABELS, homeRouteFor } from './navConfig';
+import { findActiveLink, normalizeRole, ROLE_LABELS, homeRouteFor, type NavRole } from './navConfig';
 import './TopBar.css';
 
-const PROFILE_ROUTES = {
+const PROFILE_ROUTES: Partial<Record<string, string>> = {
   admin: '/dashboard/admin/profile',
   agent: '/dashboard/agent/profile',
   farmer: '/dashboard/farmer/profile',
   'shop-manager': '/dashboard/shop-manager/profile',
 };
 
-const TopBar = ({ onLogout, user, onOpenMobileNav }) => {
+/** The signed-in user as Layout builds it from localStorage; full_name/profile when a full record is passed. */
+export interface TopBarUser {
+  name?: string;
+  full_name?: string;
+  email?: string | null;
+  role?: string | null;
+  profile?: { picture?: string | null } | null;
+}
+
+export interface TopBarProps {
+  onLogout?: () => void;
+  user?: TopBarUser | null;
+  onOpenMobileNav?: () => void;
+}
+
+const TopBar = ({ onLogout, user, onOpenMobileNav }: TopBarProps) => {
   const navigate = useNavigate();
   const location = useLocation();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [profilePicture, setProfilePicture] = useState(
+  const [profilePicture, setProfilePicture] = useState<string | null>(
     () => user?.profile?.picture || localStorage.getItem(`profilePic_${user?.email}`) || null
   );
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadError, setUploadError] = useState(null);
-  const fileInputRef = useRef(null);
-  const menuRef = useRef(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const role = normalizeRole(user?.role || localStorage.getItem('role'));
   const active = findActiveLink(role, location.pathname);
@@ -34,10 +49,10 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }) => {
   // Close the menu on outside click / Escape.
   useEffect(() => {
     if (!showProfileMenu) return undefined;
-    const onClick = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) setShowProfileMenu(false);
+    const onClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setShowProfileMenu(false);
     };
-    const onKey = (e) => e.key === 'Escape' && setShowProfileMenu(false);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setShowProfileMenu(false);
     document.addEventListener('mousedown', onClick);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -46,8 +61,8 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }) => {
     };
   }, [showProfileMenu]);
 
-  const handleProfilePictureUpload = async (event) => {
-    const file = event.target.files[0];
+  const handleProfilePictureUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setUploadError('Please select an image file');
@@ -62,7 +77,8 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }) => {
     try {
       const reader = new FileReader();
       reader.onload = (e) => {
-        const imageDataUrl = e.target.result;
+        // readAsDataURL always yields a string.
+        const imageDataUrl = e.target?.result as string;
         setProfilePicture(imageDataUrl);
         localStorage.setItem(`profilePic_${user?.email}`, imageDataUrl);
       };
@@ -76,7 +92,7 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }) => {
 
   const handleNavigateProfile = () => {
     setShowProfileMenu(false);
-    navigate(PROFILE_ROUTES[role] || '/dashboard');
+    navigate(PROFILE_ROUTES[role ?? ''] || '/dashboard');
   };
 
   const menuItem =
@@ -97,7 +113,7 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }) => {
       <div className="min-w-0 flex-1">
         <nav aria-label="Breadcrumb" className="hidden items-center gap-1 text-xs text-slate-500 sm:flex">
           <button type="button" onClick={() => navigate(homeRouteFor(role))} className="hover:text-slate-700">
-            {ROLE_LABELS[role] || 'Dashboard'}
+            {ROLE_LABELS[role as NavRole] || 'Dashboard'}
           </button>
           {active?.section && (
             <>
@@ -136,7 +152,7 @@ const TopBar = ({ onLogout, user, onOpenMobileNav }) => {
           <div role="menu" className="absolute right-0 mt-2 w-60 origin-top-right rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
             <div className="px-3 py-2">
               <p className="truncate text-sm font-medium text-slate-900">{displayName}</p>
-              <p className="truncate text-xs text-slate-500">{ROLE_LABELS[role] || role}</p>
+              <p className="truncate text-xs text-slate-500">{ROLE_LABELS[role as NavRole] || role}</p>
             </div>
             <div className="my-1 border-t border-slate-100" />
             <button role="menuitem" onClick={() => fileInputRef.current?.click()} className={menuItem} disabled={isUploading}>
@@ -178,7 +194,7 @@ export default TopBar;
 
 
 /** Bell with unread count; refreshes on navigation and every 60 s while the tab is visible. */
-function NotificationBell({ onOpen, pathname }) {
+function NotificationBell({ onOpen, pathname }: { onOpen: () => void; pathname: string }) {
   const [count, setCount] = useState(0);
   useEffect(() => {
     let cancelled = false;

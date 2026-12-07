@@ -1,27 +1,53 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { UserCog, Plus, Search, Pencil, Trash2, Power, KeyRound, IdCard, ShieldCheck, Users as UsersIcon, UserX, Copy } from 'lucide-react';
-import { listUsersPage, createUser, updateUser, deleteUser, updateUserStatus, updateUserRole, resetUserPassword } from '../../services/usersService';
+import {
+  listUsersPage, createUser, updateUser, deleteUser, updateUserStatus, updateUserRole, resetUserPassword,
+  type Pagination as PageInfo, type User, type UserRole, type UserStatus,
+} from '../../services/usersService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
+  type Tone,
 } from '../../components/Ui/kit';
 
 const PAGE_SIZE = 15;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ROLES = [
+const ROLES: { value: UserRole; label: string; tone: Tone }[] = [
   { value: 'admin', label: 'Admin', tone: 'rose' },
   { value: 'agent', label: 'Field agent (VBA)', tone: 'blue' },
   { value: 'farmer', label: 'Farmer', tone: 'brand' },
   { value: 'shop_manager', label: 'Shop manager', tone: 'amber' },
 ];
-const roleLabel = (r) => ROLES.find((x) => x.value === r)?.label || r;
-const errMsg = (e, fallback) => e?.response?.data?.errors?.[0]?.msg || e?.response?.data?.message || e?.message || fallback;
-const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : '—');
-const emptyForm = { full_name: '', email: '', phone: '', role: 'shop_manager' };
+const roleLabel = (r: string) => ROLES.find((x) => x.value === r)?.label || r;
+/** Error shape this page reads: an ApiError whose envelope may carry express-validator style errors. */
+type ErrorLike = { message?: string; response?: { data?: { errors?: Array<{ msg?: string }>; message?: string } } } | null | undefined;
+const errMsg = (e: unknown, fallback: string): string => {
+  const err = e as ErrorLike;
+  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
+};
+const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleDateString() : '—');
+interface UserForm {
+  full_name: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+}
+const emptyForm: UserForm = { full_name: '', email: '', phone: '', role: 'shop_manager' };
 
-function useDebounced(value, delay = 350) {
+type UserDialog =
+  | { type: 'create' }
+  | { type: 'edit'; user: User }
+  | { type: 'credentials'; title: string; user: User; password: string | undefined };
+
+interface Counts {
+  all: number;
+  admins: number;
+  inactive: number;
+}
+
+function useDebounced<T>(value: T, delay = 350): T {
   const [v, setV] = useState(value);
   useEffect(() => {
     const t = setTimeout(() => setV(value), delay);
@@ -40,27 +66,27 @@ export default function AllUsers() {
   const confirm = useConfirm();
   const myId = localStorage.getItem('id');
 
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [rows, setRows] = useState<User[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageInfo>>({});
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounced(search);
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('');
-  const [counts, setCounts] = useState(null);
+  const [counts, setCounts] = useState<Counts | null>(null);
   const [busyId, setBusyId] = useState('');
 
-  const [dialog, setDialog] = useState(null);
-  const [form, setForm] = useState(emptyForm);
+  const [dialog, setDialog] = useState<UserDialog | null>(null);
+  const [form, setForm] = useState<UserForm>(emptyForm);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await listUsersPage('all', { page, limit: PAGE_SIZE, search: debouncedSearch, role, status });
+      const res = await listUsersPage('all', { page, limit: PAGE_SIZE, search: debouncedSearch, role: (role || undefined) as UserRole | undefined, status: (status || undefined) as UserStatus | undefined });
       setRows(res.data);
       setPagination(res.pagination);
     } catch (e) {
@@ -89,15 +115,17 @@ export default function AllUsers() {
   const refresh = () => { load(); loadCounts(); };
 
   const openCreate = () => { setForm(emptyForm); setDialog({ type: 'create' }); };
-  const openEdit = (u) => { setForm({ full_name: u.full_name || '', email: u.email || '', phone: u.phone || '', role: u.role }); setDialog({ type: 'edit', user: u }); };
+  const openEdit = (u: User) => { setForm({ full_name: u.full_name || '', email: u.email || '', phone: u.phone || '', role: u.role }); setDialog({ type: 'edit', user: u }); };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The form is only rendered for these two dialogs.
+    if (dialog?.type !== 'create' && dialog?.type !== 'edit') return;
     if (form.full_name.trim().length < 2) { toast.error('Full name must be at least 2 characters'); return; }
     if (!EMAIL_RE.test(form.email.trim())) { toast.error('Enter a valid email address'); return; }
     setSaving(true);
     try {
-      const payload = { full_name: form.full_name.trim(), email: form.email.trim() };
+      const payload: { full_name: string; email: string; phone?: string } = { full_name: form.full_name.trim(), email: form.email.trim() };
       if (form.phone.trim()) payload.phone = form.phone.trim();
       if (dialog.type === 'create') {
         const created = await createUser({ ...payload, role: form.role });
@@ -116,7 +144,7 @@ export default function AllUsers() {
     }
   };
 
-  const changeRole = async (u, next) => {
+  const changeRole = async (u: User, next: UserRole) => {
     if (next === u.role) return;
     const toAdmin = next === 'admin';
     const ok = await confirm(
@@ -136,8 +164,8 @@ export default function AllUsers() {
     }
   };
 
-  const toggleStatus = async (u) => {
-    const next = u.status === 'active' ? 'inactive' : 'active';
+  const toggleStatus = async (u: User) => {
+    const next: UserStatus = u.status === 'active' ? 'inactive' : 'active';
     const ok = await confirm(`${next === 'inactive' ? 'Deactivate' : 'Reactivate'} ${u.full_name}?${next === 'inactive' ? ' They will no longer be able to sign in.' : ''}`, {
       confirmLabel: next === 'inactive' ? 'Deactivate' : 'Reactivate', danger: next === 'inactive',
     });
@@ -154,7 +182,7 @@ export default function AllUsers() {
     }
   };
 
-  const resetPassword = async (u) => {
+  const resetPassword = async (u: User) => {
     const ok = await confirm(`Reset ${u.full_name}'s password? Their current password stops working at once and you get a new one-time password to share with them privately.`, { confirmLabel: 'Reset password', danger: true });
     if (!ok) return;
     setBusyId(u.id);
@@ -168,7 +196,7 @@ export default function AllUsers() {
     }
   };
 
-  const remove = async (u) => {
+  const remove = async (u: User) => {
     const ok = await confirm(`Delete ${u.full_name}? This cannot be undone.`, { confirmLabel: 'Delete' });
     if (!ok) return;
     try {
@@ -181,7 +209,7 @@ export default function AllUsers() {
     }
   };
 
-  const copy = async (text) => {
+  const copy = async (text: string) => {
     try { await navigator.clipboard.writeText(text); toast.success('Copied'); } catch { toast.error('Copy it by hand'); }
   };
 
@@ -245,7 +273,7 @@ export default function AllUsers() {
                       <select
                         className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-50 disabled:text-slate-500"
                         value={u.role} disabled={me || busy} title={me ? 'You cannot change your own role' : undefined}
-                        aria-label={`Role of ${u.full_name}`} onChange={(e) => changeRole(u, e.target.value)}
+                        aria-label={`Role of ${u.full_name}`} onChange={(e) => changeRole(u, e.target.value as UserRole)}
                       >
                         {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                       </select>
@@ -296,7 +324,7 @@ export default function AllUsers() {
             <Field label="Phone"><input className={inputClass} placeholder="+2507…" value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} /></Field>
             {dialog.type === 'create' && (
               <Field label="Role" required hint={form.role === 'admin' ? 'Admins can see and change everything, including other admins.' : form.role === 'agent' ? 'Assign their area afterwards on Manage Agents.' : undefined}>
-                <select className={inputClass} value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}>
+                <select className={inputClass} value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as UserRole }))}>
                   {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                 </select>
               </Field>
@@ -315,7 +343,7 @@ export default function AllUsers() {
                 <dt className="text-xs font-medium uppercase text-slate-500">Temporary password</dt>
                 <dd className="flex items-center gap-2">
                   <code className="inline-flex items-center gap-1 font-mono"><KeyRound className="h-3.5 w-3.5" />{dialog.password || '—'}</code>
-                  {dialog.password && <Button size="sm" variant="ghost" icon={Copy} aria-label="Copy password" onClick={() => copy(dialog.password)} />}
+                  {dialog.password && <Button size="sm" variant="ghost" icon={Copy} aria-label="Copy password" onClick={() => copy(dialog.password ?? '')} />}
                 </dd>
               </div>
             </dl>

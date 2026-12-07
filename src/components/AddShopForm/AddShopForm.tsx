@@ -1,36 +1,46 @@
-import { useState } from 'react';
-import { createShop, updateShop } from '../../services/shopService';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { createShop, updateShop, type Shop, type ShopCreate } from '../../services/shopService';
+import type { ApiError } from '../../services/apiClient';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS } from '../../utils/rwanda';
 import { useToast } from '../Ui/Toast';
 import { Dialog, Button, Field, inputClass, textareaClass } from '../Ui/kit';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+?[\d\s\-()]{10,15}$/;
-const EMPTY = { shopName: '', description: '', province: '', district: '', ownerName: '', ownerEmail: '', ownerPhone: '' };
+const EMPTY: ShopCreate = { shopName: '', description: '', province: '', district: '', ownerName: '', ownerEmail: '', ownerPhone: '' };
 
 /**
  * Create or edit a shop in a dialog. Pass `shop` to edit an existing one.
  * Calls onSuccess(savedShop) after the API confirms the save.
  */
-export default function AddShopForm({ shop, onClose, onSuccess }) {
+type ShopField = keyof ShopCreate;
+
+export interface AddShopFormProps {
+  /** The shop to edit; omit to create one. */
+  shop?: Shop | null;
+  onClose?: () => void;
+  onSuccess?: (shop: Shop) => void;
+}
+
+export default function AddShopForm({ shop, onClose, onSuccess }: AddShopFormProps) {
   const toast = useToast();
   const editing = Boolean(shop);
-  const [form, setForm] = useState(() => (shop ? Object.fromEntries(Object.keys(EMPTY).map((k) => [k, shop[k] ?? ''])) : EMPTY));
-  const [errors, setErrors] = useState({});
+  const [form, setForm] = useState<ShopCreate>(() => (shop ? (Object.fromEntries((Object.keys(EMPTY) as ShopField[]).map((k) => [k, shop[k] ?? ''])) as unknown as ShopCreate) : EMPTY));
+  const [errors, setErrors] = useState<Partial<Record<ShopField, string>>>({});
   const [saving, setSaving] = useState(false);
 
   // Legacy rows may store a province name outside the canonical list; keep it selectable.
   const provinces = form.province && !RWANDA_PROVINCES.includes(form.province) ? [form.province, ...RWANDA_PROVINCES] : RWANDA_PROVINCES;
   const districts = RWANDA_DISTRICTS[form.province] || (form.district ? [form.district] : []);
 
-  const set = (k) => (e) => {
+  const set = (k: ShopField) => (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const value = e.target.value;
     setForm((f) => ({ ...f, [k]: value, ...(k === 'province' ? { district: '' } : {}) }));
     setErrors((er) => ({ ...er, [k]: undefined }));
   };
 
   const validate = () => {
-    const er = {};
+    const er: Partial<Record<ShopField, string>> = {};
     if (form.shopName.trim().length < 2) er.shopName = 'At least 2 characters';
     if (!form.description.trim()) er.description = 'Required';
     if (!form.province) er.province = 'Required';
@@ -42,27 +52,31 @@ export default function AddShopForm({ shop, onClose, onSuccess }) {
     return Object.keys(er).length === 0;
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!validate()) return;
     setSaving(true);
     try {
-      const payload = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]));
-      const res = editing ? await updateShop(shop.shop_number, payload) : await createShop(payload);
+      const payload = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])) as unknown as ShopCreate;
+      const res = shop ? await updateShop(shop.shop_number, payload) : await createShop(payload);
       toast.success(editing ? 'Shop updated' : `Shop "${payload.shopName}" created`);
-      onSuccess?.(res?.data || res);
-    } catch (err) {
-      toast.error(err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err.message || 'Failed to save shop');
+      // Falls back to the body itself in case it arrives without the { data } envelope.
+      onSuccess?.(res?.data || (res as unknown as Shop));
+    } catch (error) {
+      const err = error as ApiError;
+      // express-validator errors carry { msg }.
+      const first = err?.response?.data?.errors?.[0] as { msg?: string } | string | undefined;
+      toast.error((typeof first === 'object' ? first?.msg : undefined) || err?.response?.data?.message || err.message || 'Failed to save shop');
     } finally {
       setSaving(false);
     }
   };
 
-  const err = (k) => errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>;
+  const err = (k: ShopField) => errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>;
 
   return (
     <Dialog
-      title={editing ? `Edit ${shop.shopName}` : 'Add shop'}
+      title={shop ? `Edit ${shop.shopName}` : 'Add shop'}
       size="lg"
       onClose={() => !saving && onClose?.()}
       footer={(

@@ -1,23 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QrCode, RefreshCw, Search, KeyRound, Download, Copy, History, Users, Printer } from 'lucide-react';
-import { listFarmers } from '../../services/usersService';
-import { getUserQRCode, generateAccessKeyQRCode, regenerateQRToken, getActivityLog } from '../../services/profileAccessService';
+import { listFarmers, type FarmerUser } from '../../services/usersService';
+import {
+  getUserQRCode, generateAccessKeyQRCode, regenerateQRToken, getActivityLog,
+  type AccessKeyQRCode, type QRActivity, type UserQRCode,
+} from '../../services/profileAccessService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
-  Page, PageHeader, Card, Badge, Button, inputClass, EmptyState, ErrorState, Spinner, Table, Td,
+  Page, PageHeader, Card, Badge, Button, inputClass, EmptyState, ErrorState, Spinner, Table, Td, type Tone,
 } from '../../components/Ui/kit';
 
-const ACTION_TONE = { scanned: 'blue', regenerated: 'amber', expired: 'rose' };
-const fmtDate = (v) => {
+const ACTION_TONE: Record<string, Tone> = { scanned: 'blue', regenerated: 'amber', expired: 'rose' };
+const fmtDate = (v: string | null | undefined) => {
   if (!v) return '—';
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
-const location = (f) => [f.sector || f.profile?.sector, f.district || f.profile?.district].filter(Boolean).join(', ');
+const location = (f: FarmerUser) => [f.sector || f.profile?.sector, f.district || f.profile?.district].filter(Boolean).join(', ');
 
-const downloadDataUrl = (dataUrl, filename) => {
+const downloadDataUrl = (dataUrl: string, filename: string) => {
   const a = document.createElement('a');
   a.href = dataUrl;
   a.download = filename;
@@ -38,19 +42,19 @@ export default function ProfileAccessQR() {
 
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const [farmers, setFarmers] = useState([]);
+  const [farmers, setFarmers] = useState<FarmerUser[]>([]);
   const [farmersLoading, setFarmersLoading] = useState(true);
-  const [farmersError, setFarmersError] = useState(null);
-  const [selected, setSelected] = useState(null);
+  const [farmersError, setFarmersError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<FarmerUser | null>(null);
 
-  const [qr, setQr] = useState(null);
+  const [qr, setQr] = useState<UserQRCode | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
-  const [qrError, setQrError] = useState(null);
-  const [accessKey, setAccessKey] = useState(null);
-  const [activity, setActivity] = useState([]);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [accessKey, setAccessKey] = useState<AccessKeyQRCode | null>(null);
+  const [activity, setActivity] = useState<QRActivity[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
-  const [busy, setBusy] = useState(null); // 'regenerate' | 'key'
-  const detailRef = useRef(null);
+  const [busy, setBusy] = useState<'regenerate' | 'key' | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
 
   const loadFarmers = useCallback(async () => {
     setFarmersLoading(true);
@@ -59,7 +63,8 @@ export default function ProfileAccessQR() {
       const res = await listFarmers({ limit: 20, ...(query && { search: query }) });
       setFarmers(Array.isArray(res?.data) ? res.data : []);
     } catch (err) {
-      setFarmersError(err.response?.data?.message || err.message);
+      const apiErr = err as ApiError;
+      setFarmersError(apiErr.response?.data?.message || apiErr.message);
     } finally {
       setFarmersLoading(false);
     }
@@ -73,33 +78,33 @@ export default function ProfileAccessQR() {
     return () => clearTimeout(t);
   }, [search]);
 
-  const loadQr = useCallback(async (farmerId) => {
+  const loadQr = useCallback(async (farmerId: string) => {
     setQrLoading(true);
     setQrError(null);
     try {
       setQr(await getUserQRCode(farmerId));
     } catch (err) {
       setQr(null);
-      setQrError(err.message);
+      setQrError((err as ApiError).message);
     } finally {
       setQrLoading(false);
     }
   }, []);
 
-  const loadActivity = useCallback(async (farmerId) => {
+  const loadActivity = useCallback(async (farmerId: string) => {
     setActivityLoading(true);
     try {
       const data = await getActivityLog(farmerId);
       setActivity(Array.isArray(data) ? data : []);
     } catch (err) {
       setActivity([]);
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setActivityLoading(false);
     }
   }, [toast]);
 
-  const selectFarmer = (f) => {
+  const selectFarmer = (f: FarmerUser) => {
     setSelected(f);
     setAccessKey(null);
     loadQr(f.id);
@@ -109,6 +114,7 @@ export default function ProfileAccessQR() {
   };
 
   const regenerate = async () => {
+    if (!selected) return;
     const ok = await confirm(
       `Issue a new QR code for ${selected.full_name}? Any printed card with the old code will stop working.`,
       { title: 'Regenerate QR code', confirmLabel: 'Regenerate' }
@@ -120,25 +126,26 @@ export default function ProfileAccessQR() {
       toast.success('New QR code issued');
       await Promise.all([loadQr(selected.id), loadActivity(selected.id)]);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(null);
     }
   };
 
   const issueKey = async () => {
+    if (!selected) return;
     setBusy('key');
     try {
       setAccessKey(await generateAccessKeyQRCode(selected.id));
       toast.success('Access key generated (valid 7 days)');
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(null);
     }
   };
 
-  const copy = async (text) => {
+  const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       toast.success('Copied to clipboard');
@@ -148,7 +155,7 @@ export default function ProfileAccessQR() {
   };
 
   // Print the official membership card (same design everywhere).
-  const printCard = () => navigate(`/dashboard/agent/member-card/${selected.id}`);
+  const printCard = () => selected && navigate(`/dashboard/agent/member-card/${selected.id}`);
 
   return (
     <Page>

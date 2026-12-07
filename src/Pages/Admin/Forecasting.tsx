@@ -1,35 +1,48 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import { Map as MapIcon, RefreshCw, TrendingUp, Scale, Target, Plus, ClipboardCheck, Trash2, LineChart } from 'lucide-react';
-import { getRegionalForecast, listForecastsPage, createForecast, updateForecast, deleteForecast } from '../../services/forecastingService';
-import { listFarmsPage } from '../../services/farmsService';
+import {
+  getRegionalForecast, listForecastsPage, createForecast, updateForecast, deleteForecast,
+  type ForecastInput, type HarvestForecast, type RegionalForecast,
+} from '../../services/forecastingService';
+import { listFarmsPage, type Farm, type Pagination as PageInfo } from '../../services/farmsService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
+  type Tone,
 } from '../../components/Ui/kit';
 
 const THIS_YEAR = new Date().getFullYear();
 const YEARS = [THIS_YEAR + 1, THIS_YEAR, THIS_YEAR - 1, THIS_YEAR - 2, THIS_YEAR - 3];
-const kg = (n) => (n === null || n === undefined ? '—' : `${Math.round(Number(n)).toLocaleString()} kg`);
-const pct = (n) => (n === null || n === undefined || Number.isNaN(Number(n)) ? '—' : `${Number(n) > 0 ? '+' : ''}${Number(n).toFixed(1)}%`);
-const varianceTone = (v) => (v === null || v === undefined ? 'slate' : Math.abs(v) < 10 ? 'brand' : v > 0 ? 'blue' : 'amber');
+const kg = (n: unknown) => (n === null || n === undefined ? '—' : `${Math.round(Number(n)).toLocaleString()} kg`);
+const pct = (n: unknown) => (n === null || n === undefined || Number.isNaN(Number(n)) ? '—' : `${Number(n) > 0 ? '+' : ''}${Number(n).toFixed(1)}%`);
+const varianceTone = (v: number | null | undefined): Tone => (v === null || v === undefined ? 'slate' : Math.abs(v) < 10 ? 'brand' : v > 0 ? 'blue' : 'amber');
 
-const emptyForecast = (year) => ({ farm_id: '', province: '', district: '', forecast_year: String(year), forecast_season: '', predicted_kg: '', confidence_pct: '70', basis: '', notes: '' });
+const emptyForecast = (year: number) => ({ farm_id: '', province: '', district: '', forecast_year: String(year), forecast_season: '', predicted_kg: '', confidence_pct: '70', basis: '', notes: '' });
+type CreateValues = ReturnType<typeof emptyForecast>;
+interface ActualValues {
+  actual_kg: number | string;
+  notes: string;
+}
+
+type ForecastDialog =
+  | { mode: 'create'; values: CreateValues }
+  | { mode: 'actual'; item: HarvestForecast; values: ActualValues };
 
 /** Admin view of harvest forecasts: regional totals per province plus every individual forecast. */
 const Forecasting = () => {
   const toast = useToast();
   const confirm = useConfirm();
   const [year, setYear] = useState(THIS_YEAR);
-  const [regions, setRegions] = useState([]);
-  const [forecasts, setForecasts] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [regions, setRegions] = useState<RegionalForecast[]>([]);
+  const [forecasts, setForecasts] = useState<HarvestForecast[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageInfo>>({});
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [farms, setFarms] = useState([]);
-  const [dialog, setDialog] = useState(null); // { mode: 'create' | 'actual', item?, values }
+  const [error, setError] = useState<string | null>(null);
+  const [farms, setFarms] = useState<Farm[]>([]);
+  const [dialog, setDialog] = useState<ForecastDialog | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -44,7 +57,7 @@ const Forecasting = () => {
       setForecasts(list.data);
       setPagination(list.pagination);
     } catch (err) {
-      setError(err.message || 'Failed to load forecasts');
+      setError((err as Error).message || 'Failed to load forecasts');
     } finally {
       setLoading(false);
     }
@@ -68,35 +81,41 @@ const Forecasting = () => {
     }
   };
 
-  const setValue = (k, v) => setDialog((d) => ({ ...d, values: { ...d.values, [k]: v } }));
+  // Only called from the open dialog's inputs, so d is set and k is one of its value keys.
+  const setValue = (k: keyof CreateValues | keyof ActualValues, v: string) =>
+    setDialog((d) => (d ? ({ ...d, values: { ...d.values, [k]: v } } as ForecastDialog) : d));
 
-  const pickFarm = (id) => {
+  const pickFarm = (id: string) => {
     const farm = farms.find((f) => f.id === id);
-    setDialog((d) => ({
+    // Only the create dialog has a farm picker.
+    setDialog((d) => (d?.mode !== 'create' ? d : {
       ...d,
       values: { ...d.values, farm_id: id, province: farm?.location?.province || d.values.province, district: farm?.location?.district || d.values.district },
     }));
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const v = dialog.values;
+    // The form is only rendered while the dialog is open.
+    if (!dialog) return;
     setBusy(true);
     try {
       if (dialog.mode === 'create') {
+        const v = dialog.values;
         const predicted = Number(v.predicted_kg);
         const confidence = Number(v.confidence_pct);
         if (v.predicted_kg === '' || Number.isNaN(predicted) || predicted < 0) throw new Error('Enter the predicted harvest in kg');
         if (Number.isNaN(confidence) || confidence < 0 || confidence > 100) throw new Error('Confidence must be between 0 and 100');
         if (!v.farm_id && !v.province.trim()) throw new Error('Choose a farm or enter at least a province');
-        const payload = { forecast_year: Number(v.forecast_year), predicted_kg: predicted, confidence_pct: confidence };
-        ['farm_id', 'province', 'district', 'forecast_season', 'basis', 'notes'].forEach((k) => {
+        const payload: ForecastInput = { forecast_year: Number(v.forecast_year), predicted_kg: predicted, confidence_pct: confidence };
+        (['farm_id', 'province', 'district', 'forecast_season', 'basis', 'notes'] as const).forEach((k) => {
           if (v[k].trim()) payload[k] = v[k].trim();
         });
         await createForecast(payload);
         toast.success('Forecast created');
         if (Number(v.forecast_year) !== year) setYear(Number(v.forecast_year));
       } else {
+        const v = dialog.values;
         const actual = Number(v.actual_kg);
         if (v.actual_kg === '' || Number.isNaN(actual) || actual < 0) throw new Error('Enter the actual harvest in kg');
         await updateForecast(dialog.item.id, { actual_kg: actual, ...(v.notes.trim() ? { notes: v.notes.trim() } : {}) });
@@ -105,13 +124,13 @@ const Forecasting = () => {
       setDialog(null);
       load();
     } catch (err) {
-      toast.error(err.message || 'Failed to save forecast');
+      toast.error((err as Error).message || 'Failed to save forecast');
     } finally {
       setBusy(false);
     }
   };
 
-  const remove = async (f) => {
+  const remove = async (f: HarvestForecast) => {
     const ok = await confirm(`Delete forecast ${f.forecast_number}? This cannot be undone.`, { confirmLabel: 'Delete' });
     if (!ok) return;
     try {
@@ -119,11 +138,11 @@ const Forecasting = () => {
       toast.success('Forecast deleted');
       load();
     } catch (err) {
-      toast.error(err.message || 'Failed to delete forecast');
+      toast.error((err as Error).message || 'Failed to delete forecast');
     }
   };
 
-  const v = dialog?.values;
+  const v: Partial<CreateValues & ActualValues> = dialog?.values ?? {};
   const variance = totals.predicted ? ((totals.actual - totals.predicted) / totals.predicted) * 100 : null;
 
   return (

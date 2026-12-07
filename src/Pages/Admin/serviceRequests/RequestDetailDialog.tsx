@@ -1,17 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { User, MapPin, Phone, Mail } from 'lucide-react';
-import { getServiceRequest } from '../../../services/serviceRequestsService';
+import { getServiceRequest, type RequestParty, type ServiceRequest } from '../../../services/serviceRequestsService';
 import { Dialog, Badge, Spinner, ErrorState } from '../../../components/Ui/kit';
 import { statusMeta, typeLabel, uiType, PRIORITY_TONES, formatDate, formatLocation, detailRows } from './helpers';
 
-const Row = ({ label, children }) => (
+const Row = ({ label, children }: { label: ReactNode; children?: ReactNode }) => (
   <div className="flex flex-col gap-0.5 py-2 sm:flex-row sm:gap-4">
     <dt className="w-44 shrink-0 text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
     <dd className="min-w-0 break-words text-sm text-slate-800">{children ?? '—'}</dd>
   </div>
 );
 
-const Person = ({ title, person }) => (
+const Person = ({ title, person }: { title: ReactNode; person?: RequestParty | null }) => (
   <div className="rounded-xl border border-slate-200 p-3">
     <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p>
     {person ? (
@@ -27,15 +27,27 @@ const Person = ({ title, person }) => (
 );
 
 /** Full request details; fetched by id so farmer/agent contact info is included. */
-export default function RequestDetailDialog({ requestId, onClose, footer }) {
-  const [state, setState] = useState({ loading: true, error: null, req: null });
+interface RequestDetailDialogProps {
+  requestId: string;
+  onClose: () => void;
+  footer?: (req: ServiceRequest) => ReactNode;
+}
+
+interface DetailState {
+  loading: boolean;
+  error: string | null;
+  req: ServiceRequest | null;
+}
+
+export default function RequestDetailDialog({ requestId, onClose, footer }: RequestDetailDialogProps) {
+  const [state, setState] = useState<DetailState>({ loading: true, error: null, req: null });
 
   useEffect(() => {
     let alive = true;
     setState({ loading: true, error: null, req: null });
     getServiceRequest(requestId)
       .then((req) => alive && setState({ loading: false, error: null, req }))
-      .catch((e) => alive && setState({ loading: false, error: e.message, req: null }));
+      .catch((e: Error) => alive && setState({ loading: false, error: e.message, req: null }));
     return () => {
       alive = false;
     };

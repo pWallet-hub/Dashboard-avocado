@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { BarChart2, RefreshCw, TrendingUp, ShoppingCart, Package, Users } from 'lucide-react';
-import { getShopAnalytics } from '../../services/shopService';
-import { Page, PageHeader, Card, StatGrid, StatCard, Button, EmptyState, ErrorState, Spinner, Tabs } from '../../components/Ui/kit';
+import { getShopAnalytics, type ShopAnalytics as ShopSummary } from '../../services/shopService';
+import type { Product } from '../../services/productsService';
+import type { Order } from '../../services/orderService';
+import { Page, PageHeader, Card, StatGrid, StatCard, Button, EmptyState, ErrorState, Spinner, Tabs, type TabItem } from '../../components/Ui/kit';
 import {
   useMyShop, ShopGate, fetchAllShopProducts, fetchAllShopOrders, rwf, num, humanize, errMsg, normCategory, shopItems,
   shopOrderTotal, ORDER_STATUSES, isActiveProduct,
@@ -11,16 +13,40 @@ import {
 const BRAND = '#15803d';
 const BRAND_LIGHT = '#bbf7d0';
 const SLATE = '#64748b';
-const RANGES = [
+type RangeId = '30' | '90' | '365';
+const RANGES: TabItem<RangeId>[] = [
   { id: '30', label: 'Last 30 days' },
   { id: '90', label: 'Last 90 days' },
   { id: '365', label: 'Last 12 months' },
 ];
-const compact = (n) => (Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : Math.abs(n) >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(Math.round(n)));
-const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
-const monthKey = (d) => new Date(d).toISOString().slice(0, 7);
+const compact = (n: number): string => (Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : Math.abs(n) >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(Math.round(n)));
+const dayKey = (d: string | Date) => new Date(d).toISOString().slice(0, 10);
+const monthKey = (d: string | Date) => new Date(d).toISOString().slice(0, 7);
 
-const ChartCard = ({ title, subtitle, empty, children }) => (
+interface ChartCardProps {
+  title: string;
+  subtitle?: string;
+  empty: boolean;
+  children: ReactNode;
+}
+
+interface AnalyticsData {
+  summary: Partial<ShopSummary>;
+  orders: Order[];
+  products: Product[];
+}
+
+interface Bucket {
+  key: string;
+  revenue: number;
+  orders: number;
+}
+
+/** Recharts passes tooltip values as number | string | array; ours are always numbers or strings. */
+type TipValue = number | string | ReadonlyArray<number | string>;
+const tipNum = (v: TipValue): number | string => (Array.isArray(v) ? String(v) : (v as number | string));
+
+const ChartCard = ({ title, subtitle, empty, children }: ChartCardProps) => (
   <Card title={title} subtitle={subtitle}>
     {empty ? <EmptyState icon={BarChart2} title="No data for this period" /> : <div className="h-72">{children}</div>}
   </Card>
@@ -29,10 +55,10 @@ const ChartCard = ({ title, subtitle, empty, children }) => (
 const ShopAnalytics = () => {
   const shopState = useMyShop();
   const { shop } = shopState;
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [range, setRange] = useState('30');
+  const [error, setError] = useState<string | null>(null);
+  const [range, setRange] = useState<RangeId>('30');
 
   const load = useCallback(async () => {
     if (!shop) return;
@@ -65,7 +91,7 @@ const ShopAnalytics = () => {
 
     // revenue trend: daily buckets for ≤90 days, monthly for a year
     const monthly = days > 90;
-    const buckets = new Map();
+    const buckets = new Map<string, Bucket>();
     const cursor = new Date(since);
     while (cursor <= new Date()) {
       const k = monthly ? monthKey(cursor) : dayKey(cursor);
@@ -86,7 +112,7 @@ const ShopAnalytics = () => {
 
     const byStatus = ORDER_STATUSES.map((s) => ({ status: humanize(s), count: inRange.filter((o) => o.status === s).length })).filter((s) => s.count > 0);
 
-    const prodMap = new Map();
+    const prodMap = new Map<string, { name: string; revenue: number; quantity: number }>();
     live.forEach((o) => shopItems(o, ids).forEach((it) => {
       const cur = prodMap.get(it.product_id) || { name: it.product_name, revenue: 0, quantity: 0 };
       cur.revenue += Number(it.total_price || 0);
@@ -95,7 +121,7 @@ const ShopAnalytics = () => {
     }));
     const top = [...prodMap.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 8);
 
-    const catMap = new Map();
+    const catMap = new Map<string, number>();
     data.products.filter(isActiveProduct).forEach((p) => {
       const c = humanize(normCategory(p.category));
       catMap.set(c, (catMap.get(c) || 0) + Number(p.price || 0) * Number(p.quantity || 0));
@@ -113,7 +139,7 @@ const ShopAnalytics = () => {
   );
   if (!shop) return <Page>{header}<ShopGate state={shopState} /></Page>;
 
-  const s = data?.summary || {};
+  const s: Partial<ShopSummary> = data?.summary || {};
   return (
     <Page>
       {header}
@@ -142,7 +168,7 @@ const ShopAnalytics = () => {
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="label" tick={{ fontSize: 12, fill: SLATE }} minTickGap={16} />
                 <YAxis tickFormatter={compact} tick={{ fontSize: 12, fill: SLATE }} width={48} />
-                <Tooltip formatter={(v, n) => (n === 'revenue' ? [rwf(v), 'Revenue'] : [v, 'Orders'])} />
+                <Tooltip formatter={(v: TipValue, n: string | number) => (n === 'revenue' ? [rwf(tipNum(v)), 'Revenue'] : [tipNum(v), 'Orders'])} />
                 <Area type="monotone" dataKey="revenue" stroke={BRAND} fill={BRAND_LIGHT} strokeWidth={2} />
               </AreaChart>
             </ResponsiveContainer>
@@ -155,7 +181,7 @@ const ShopAnalytics = () => {
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
                   <XAxis type="number" tickFormatter={compact} tick={{ fontSize: 12, fill: SLATE }} />
                   <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 12, fill: SLATE }} />
-                  <Tooltip formatter={(v) => [rwf(v), 'Revenue']} />
+                  <Tooltip formatter={(v: TipValue) => [rwf(tipNum(v)), 'Revenue']} />
                   <Bar dataKey="revenue" fill={BRAND} radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -166,7 +192,7 @@ const ShopAnalytics = () => {
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="status" tick={{ fontSize: 12, fill: SLATE }} />
                   <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: SLATE }} width={32} />
-                  <Tooltip formatter={(v) => [v, 'Orders']} />
+                  <Tooltip formatter={(v: TipValue) => [tipNum(v), 'Orders']} />
                   <Bar dataKey="count" fill={SLATE} radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -179,7 +205,7 @@ const ShopAnalytics = () => {
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis dataKey="category" tick={{ fontSize: 12, fill: SLATE }} />
                 <YAxis tickFormatter={compact} tick={{ fontSize: 12, fill: SLATE }} width={48} />
-                <Tooltip formatter={(v) => [rwf(v), 'Stock value']} />
+                <Tooltip formatter={(v: TipValue) => [rwf(tipNum(v)), 'Stock value']} />
                 <Bar dataKey="value" fill={BRAND} radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>

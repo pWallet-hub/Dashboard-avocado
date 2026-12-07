@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ShoppingBag, ShoppingCart, Search, Package, Plus, Minus, Trash2, User, Users, RefreshCw, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { getAllProducts } from '../../services/productsService';
-import { listFarmers } from '../../services/usersService';
+import { getAllProducts, type PaginationMeta, type Product } from '../../services/productsService';
+import { listFarmers, type FarmerUser, type User as UserRecord } from '../../services/usersService';
 import { getProfile } from '../../services/authService';
-import { getCart, addCartItem, updateCartItem, removeCartItem, clearCart, checkout } from '../../services/cartService';
+import {
+  getCart, addCartItem, updateCartItem, removeCartItem, clearCart, checkout, type CartItem, type CartState,
+} from '../../services/cartService';
+import type { Order, PaymentMethod } from '../../services/orderService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
@@ -22,29 +26,52 @@ const CATEGORIES = [
   { id: 'harvesting', label: 'Harvesting' },
   { id: 'containers', label: 'Containers' },
 ];
-const PAYMENT_METHODS = [
+const PAYMENT_METHODS: { id: PaymentMethod; label: string }[] = [
   { id: 'cash', label: 'Cash on delivery' },
   { id: 'mobile_money', label: 'Mobile money' },
   { id: 'bank_transfer', label: 'Bank transfer' },
 ];
 const PAGE_SIZE = 12;
 
-const rwf = (n) => `${Math.round(Number(n) || 0).toLocaleString()} RWF`;
-const labelOf = (cat) => CATEGORIES.find((c) => c.id === cat)?.label || cat || 'Other';
-const emptyCart = { items: [], total: 0, item_count: 0 };
-const normaliseCart = (data) => ({
+const rwf = (n: number | string | null | undefined) => `${Math.round(Number(n) || 0).toLocaleString()} RWF`;
+const labelOf = (cat: string | null | undefined) => CATEGORIES.find((c) => c.id === cat)?.label || cat || 'Other';
+interface CartView {
+  items: CartItem[];
+  total: number;
+  item_count: number;
+}
+
+/** Recipient fields of the checkout form (all plain strings). */
+interface CheckoutAddress {
+  full_name: string;
+  phone: string;
+  street_address: string;
+  city: string;
+  district: string;
+  province: string;
+  country: string;
+}
+
+/** Who an order is addressed to: the agent (a User) or a farmer (with flattened profile fields). */
+type AddressSource = Partial<Pick<FarmerUser, 'full_name' | 'phone' | 'village' | 'cell' | 'sector' | 'district' | 'province' | 'profile'>>;
+
+/** A string from the free-form profile JSON. */
+const fromProfile = (person: AddressSource | null, key: string) => person?.profile?.[key] as string | undefined;
+
+const emptyCart: CartView = { items: [], total: 0, item_count: 0 };
+const normaliseCart = (data: CartState | null): CartView => ({
   items: data?.cart?.items || [],
   total: data?.total || 0,
   item_count: data?.item_count || 0,
 });
 
-const addressFrom = (person) => ({
+const addressFrom = (person: AddressSource | null): CheckoutAddress => ({
   full_name: person?.full_name || '',
   phone: person?.phone || '',
-  street_address: [person?.village || person?.profile?.village, person?.cell || person?.profile?.cell].filter(Boolean).join(', '),
-  city: person?.sector || person?.profile?.sector || person?.district || person?.profile?.district || '',
-  district: person?.district || person?.profile?.district || '',
-  province: person?.province || person?.profile?.province || '',
+  street_address: [person?.village || fromProfile(person, 'village'), person?.cell || fromProfile(person, 'cell')].filter(Boolean).join(', '),
+  city: person?.sector || fromProfile(person, 'sector') || person?.district || fromProfile(person, 'district') || '',
+  district: person?.district || fromProfile(person, 'district') || '',
+  province: person?.province || fromProfile(person, 'province') || '',
   country: 'Rwanda',
 });
 
@@ -53,36 +80,36 @@ export default function Shop() {
   const confirm = useConfirm();
 
   // Who the order is for
-  const [mode, setMode] = useState('self'); // 'self' | 'farmer'
-  const [me, setMe] = useState(null);
+  const [mode, setMode] = useState<'self' | 'farmer'>('self');
+  const [me, setMe] = useState<UserRecord | null>(null);
   const [farmerQuery, setFarmerQuery] = useState('');
-  const [farmers, setFarmers] = useState([]);
+  const [farmers, setFarmers] = useState<FarmerUser[]>([]);
   const [farmersLoading, setFarmersLoading] = useState(false);
-  const [farmer, setFarmer] = useState(null);
+  const [farmer, setFarmer] = useState<FarmerUser | null>(null);
 
   // Catalogue
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [category, setCategory] = useState('');
   const [page, setPage] = useState(1);
-  const [products, setProducts] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [products, setProducts] = useState<Product[]>([]);
+  const [pagination, setPagination] = useState<Partial<PaginationMeta>>({ page: 1, totalPages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   // Server cart
   const [cart, setCart] = useState(emptyCart);
-  const [cartBusy, setCartBusy] = useState(null); // product id being changed
+  const [cartBusy, setCartBusy] = useState<string | null>(null); // product id being changed, or 'all'
   const [cartOpen, setCartOpen] = useState(false);
 
   // Checkout
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [address, setAddress] = useState(addressFrom(null));
-  const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [notes, setNotes] = useState('');
   const [placing, setPlacing] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
-  const [placedOrder, setPlacedOrder] = useState(null);
+  const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
 
   useEffect(() => {
     getProfile().then(setMe).catch(() => setMe(null));
@@ -103,7 +130,7 @@ export default function Shop() {
       setProducts(res.data || []);
       setPagination(res.pagination || { page, totalPages: 1 });
     } catch (err) {
-      setError(err.message || 'Failed to load products');
+      setError((err as ApiError).message || 'Failed to load products');
     } finally {
       setLoading(false);
     }
@@ -117,7 +144,7 @@ export default function Shop() {
     try {
       setCart(normaliseCart(await getCart()));
     } catch (err) {
-      toast.error(err.message || 'Failed to load cart');
+      toast.error((err as ApiError).message || 'Failed to load cart');
     }
   }, [toast]);
 
@@ -135,7 +162,8 @@ export default function Shop() {
         const res = await listFarmers({ limit: 20, search: farmerQuery.trim() || undefined });
         if (!cancelled) setFarmers(Array.isArray(res?.data) ? res.data : []);
       } catch (err) {
-        if (!cancelled) toast.error(err.response?.data?.message || err.message || 'Failed to load farmers');
+        const apiErr = err as ApiError;
+        if (!cancelled) toast.error(apiErr.response?.data?.message || apiErr.message || 'Failed to load farmers');
       } finally {
         if (!cancelled) setFarmersLoading(false);
       }
@@ -148,19 +176,19 @@ export default function Shop() {
 
   const cartQty = useMemo(() => Object.fromEntries(cart.items.map((i) => [i.product_id, i.quantity])), [cart.items]);
 
-  const changeCart = async (productId, fn, successMsg) => {
+  const changeCart = async (productId: string, fn: () => Promise<CartState | null>, successMsg?: string) => {
     setCartBusy(productId);
     try {
       setCart(normaliseCart(await fn()));
       if (successMsg) toast.success(successMsg);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setCartBusy(null);
     }
   };
 
-  const addToCart = (p) => {
+  const addToCart = (p: Product) => {
     if ((cartQty[p.id] || 0) + 1 > (p.quantity || 0)) {
       toast.error(`Only ${p.quantity} ${p.unit || 'units'} of ${p.name} in stock`);
       return;
@@ -168,7 +196,7 @@ export default function Shop() {
     changeCart(p.id, () => addCartItem(p.id, 1), `${p.name} added to cart`);
   };
 
-  const setQty = (item, qty) => {
+  const setQty = (item: CartItem, qty: number) => {
     if (qty > (item.product?.quantity || 0)) {
       toast.error(`Only ${item.product?.quantity} in stock`);
       return;
@@ -184,7 +212,7 @@ export default function Shop() {
       await clearCart();
       setCart(emptyCart);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setCartBusy(null);
     }
@@ -202,14 +230,14 @@ export default function Shop() {
     setCheckoutOpen(true);
   };
 
-  const placeOrder = async (e) => {
+  const placeOrder = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const missing = ['full_name', 'phone', 'street_address', 'city', 'province'].filter((k) => !address[k]?.trim());
+    const missing = (['full_name', 'phone', 'street_address', 'city', 'province'] as const).filter((k) => !address[k]?.trim());
     if (missing.length) {
       setCheckoutError('Please fill in the recipient name, phone, address, city/sector and province.');
       return;
     }
-    const who = mode === 'farmer'
+    const who = mode === 'farmer' && farmer // openCheckout makes sure a farmer is chosen in this mode
       ? `Ordered by agent ${me?.full_name || ''} on behalf of farmer ${farmer.full_name}${farmer.phone ? ` (${farmer.phone})` : ''}`
       : `Ordered by agent ${me?.full_name || ''} for own use`;
     setPlacing(true);
@@ -220,19 +248,20 @@ export default function Shop() {
         payment_method: paymentMethod,
         ...(mode === 'farmer' && farmer?.id ? { farmer_id: farmer.id } : {}),
       });
-      setPlacedOrder(res?.order || res);
+      // checkout returns { order }; the fallback covers an API that answers with the order itself
+      setPlacedOrder(res?.order || (res as unknown as Order));
       setCheckoutOpen(false);
       toast.success('Order placed');
       loadCart();
       loadProducts();
     } catch (err) {
-      setCheckoutError(err.message || 'Checkout failed');
+      setCheckoutError((err as ApiError).message || 'Checkout failed');
     } finally {
       setPlacing(false);
     }
   };
 
-  const setAddr = (k) => (e) => setAddress((a) => ({ ...a, [k]: e.target.value }));
+  const setAddr = (k: keyof CheckoutAddress) => (e: ChangeEvent<HTMLInputElement>) => setAddress((a) => ({ ...a, [k]: e.target.value }));
 
   return (
     <Page>
@@ -263,7 +292,7 @@ export default function Shop() {
       <Card title="Ordering for">
         <div className="space-y-4">
           <Tabs
-            tabs={[{ id: 'self', label: 'Myself', icon: User }, { id: 'farmer', label: 'On behalf of a farmer', icon: Users }]}
+            tabs={[{ id: 'self' as const, label: 'Myself', icon: User }, { id: 'farmer' as const, label: 'On behalf of a farmer', icon: Users }]}
             value={mode}
             onChange={(v) => { setMode(v); if (v === 'self') setFarmer(null); }}
           />
@@ -274,7 +303,7 @@ export default function Shop() {
               <div className="min-w-0">
                 <p className="font-medium text-slate-900">{farmer.full_name}</p>
                 <p className="truncate text-sm text-slate-500">
-                  {[farmer.phone, farmer.sector || farmer.profile?.sector, farmer.district || farmer.profile?.district].filter(Boolean).join(' · ') || farmer.email}
+                  {[farmer.phone, farmer.sector || fromProfile(farmer, 'sector'), farmer.district || fromProfile(farmer, 'district')].filter(Boolean).join(' · ') || farmer.email}
                 </p>
               </div>
               <Button variant="secondary" size="sm" onClick={() => setFarmer(null)}>Change farmer</Button>
@@ -301,7 +330,7 @@ export default function Shop() {
                     <li key={f.id}>
                       <button type="button" onClick={() => setFarmer(f)} className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between">
                         <span className="font-medium text-slate-900">{f.full_name || f.email}</span>
-                        <span className="text-xs text-slate-500">{[f.phone, f.district || f.profile?.district].filter(Boolean).join(' · ')}</span>
+                        <span className="text-xs text-slate-500">{[f.phone, f.district || fromProfile(f, 'district')].filter(Boolean).join(' · ')}</span>
                       </button>
                     </li>
                   ))}
@@ -455,7 +484,7 @@ export default function Shop() {
             <input className={inputClass} value={address.province} onChange={setAddr('province')} />
           </Field>
           <Field label="Payment method">
-            <select className={inputClass} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+            <select className={inputClass} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}>
               {PAYMENT_METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
           </Field>

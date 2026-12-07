@@ -1,17 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ResponsiveContainer, ComposedChart, Area, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { LineChart as ChartIcon, Table2 } from 'lucide-react';
-import { getReadings, METRICS, metricLabel, formatMetric, metricOrder } from '../../../services/iotService';
-import { toRows } from './chartRows';
+import {
+  getReadings, METRICS, metricLabel, formatMetric, metricOrder, type Bucket, type Device, type ReadingSeries,
+} from '../../../services/iotService';
+import type { ApiError } from '../../../services/apiClient';
+import { toRows, type ChartRow } from './chartRows';
 import { Button, Spinner, ErrorState, EmptyState, Tabs, Table, Td, inputClass } from '../../../components/Ui/kit';
 
 /** inputClass is full width; swap in a fixed width for inline filters. */
 // Literal class names so Tailwind generates them.
-const WIDTHS = { 'w-48': 'w-full sm:w-48', 'w-56': 'w-full sm:w-56', 'w-64': 'w-full sm:w-64', 'w-auto': 'w-auto' };
-const sized = (w) => inputClass.replace('w-full', WIDTHS[w]);
+const sized = (w: 'w-auto') => inputClass.replace('w-full', { 'w-auto': 'w-auto' }[w]);
 
 const TZ = 'Africa/Kigali';
-const RANGES = [
+type RangeId = '24h' | '7d' | '30d' | '90d';
+
+interface Range {
+  id: RangeId;
+  label: string;
+  ms: number;
+  bucket: Bucket;
+  bucketMs: number | null;
+}
+
+const RANGES: Range[] = [
   { id: '24h', label: '24 hours', ms: 24 * 3600e3, bucket: 'raw', bucketMs: null },
   { id: '7d', label: '7 days', ms: 7 * 864e5, bucket: '1h', bucketMs: 3600e3 },
   { id: '30d', label: '30 days', ms: 30 * 864e5, bucket: '1h', bucketMs: 3600e3 },
@@ -24,14 +36,21 @@ const BAND = '#bbf7d0';
 const GRID = '#e2e8f0';
 const AXIS_TEXT = '#64748b';
 
-const fmtTime = (t, withDate) =>
+const fmtTime = (t: number, withDate: boolean) =>
   new Date(t).toLocaleString('en-GB', withDate
     ? { timeZone: TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
     : { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
-const fmtDay = (t) => new Date(t).toLocaleDateString('en-GB', { timeZone: TZ, day: 'numeric', month: 'short' });
+const fmtDay = (t: number) => new Date(t).toLocaleDateString('en-GB', { timeZone: TZ, day: 'numeric', month: 'short' });
 
-function ChartTooltip({ active, payload, metric, raw }) {
-  const row = payload?.[0]?.payload;
+interface TooltipProps {
+  active?: boolean;
+  payload?: ReadonlyArray<{ payload?: unknown }>;
+  metric: string;
+  raw: boolean;
+}
+
+function ChartTooltip({ active, payload, metric, raw }: TooltipProps) {
+  const row = payload?.[0]?.payload as ChartRow | undefined;
   if (!active || !row || row.gap) return null;
   return (
     <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-md">
@@ -41,7 +60,7 @@ function ChartTooltip({ active, payload, metric, raw }) {
       ) : (
         <div className="mt-1 space-y-0.5 text-slate-700">
           <p>Average <span className="font-medium text-slate-900">{formatMetric(metric, row.avg)}</span></p>
-          <p>Range {formatMetric(metric, row.range[0])} – {formatMetric(metric, row.range[1])}</p>
+          <p>Range {formatMetric(metric, row.range?.[0])} – {formatMetric(metric, row.range?.[1])}</p>
           <p className="text-slate-500">{row.count} reading{row.count === 1 ? '' : 's'}</p>
         </div>
       )}
@@ -51,18 +70,24 @@ function ChartTooltip({ active, payload, metric, raw }) {
 }
 
 /** Readings history for one device: pick a metric and a time range, view as chart or table. */
-export default function DeviceHistory({ device }) {
+interface LoadState {
+  loading: boolean;
+  error: ApiError | null;
+  data: ReadingSeries | null;
+}
+
+export default function DeviceHistory({ device }: { device: Device }) {
   const metrics = useMemo(() => {
     const seen = [...new Set((device.latest || []).map((r) => r.metric))];
     return seen.sort((a, b) => metricOrder(a) - metricOrder(b));
   }, [device]);
   const [metric, setMetric] = useState(metrics[0] || 'soil_vwc');
-  const [rangeId, setRangeId] = useState('24h');
-  const [view, setView] = useState('chart');
+  const [rangeId, setRangeId] = useState<RangeId>('24h');
+  const [view, setView] = useState<'chart' | 'table'>('chart');
   const [probe, setProbe] = useState('');
-  const [state, setState] = useState({ loading: true, error: null, data: null });
+  const [state, setState] = useState<LoadState>({ loading: true, error: null, data: null });
   const [reload, setReload] = useState(0);
-  const range = RANGES.find((r) => r.id === rangeId);
+  const range = RANGES.find((r) => r.id === rangeId) ?? RANGES[0];
 
   useEffect(() => {
     let cancelled = false;
@@ -70,8 +95,8 @@ export default function DeviceHistory({ device }) {
     const from = new Date(to.getTime() - range.ms);
     setState((s) => ({ ...s, loading: true, error: null }));
     getReadings(device.id, { metric, from: from.toISOString(), to: to.toISOString(), bucket: range.bucket })
-      .then((data) => !cancelled && setState({ loading: false, error: null, data }))
-      .catch((error) => !cancelled && setState({ loading: false, error, data: null }));
+      .then((data) => { if (!cancelled) setState({ loading: false, error: null, data }); })
+      .catch((error: ApiError) => { if (!cancelled) setState({ loading: false, error, data: null }); });
     return () => { cancelled = true; };
   }, [device.id, metric, range, reload]);
 
@@ -85,7 +110,7 @@ export default function DeviceHistory({ device }) {
     [state.data, activeProbe, raw, range, device.report_interval_seconds]
   );
   const values = rows.filter((r) => !r.gap);
-  const axisFormat = METRICS[metric]?.axis || ((v) => Number(v).toLocaleString());
+  const axisFormat = METRICS[metric]?.axis || ((v: number) => Number(v).toLocaleString());
   const withDate = range.id !== '24h';
 
   if (!metrics.length) {
@@ -133,7 +158,7 @@ export default function DeviceHistory({ device }) {
                   tick={{ fill: AXIS_TEXT, fontSize: 12 }} axisLine={{ stroke: GRID }} tickLine={false} minTickGap={40} />
                 <YAxis tickFormatter={axisFormat} tick={{ fill: AXIS_TEXT, fontSize: 12 }} axisLine={false} tickLine={false} width={56}
                   domain={['auto', 'auto']} />
-                <Tooltip content={<ChartTooltip metric={metric} raw={raw} />} cursor={{ stroke: '#94a3b8', strokeWidth: 1 }} />
+                <Tooltip content={({ active, payload }) => <ChartTooltip active={active} payload={payload} metric={metric} raw={raw} />} cursor={{ stroke: '#94a3b8', strokeWidth: 1 }} />
                 {!raw && <Area dataKey="range" stroke="none" fill={BAND} fillOpacity={0.7} isAnimationActive={false} connectNulls={false} activeDot={false} />}
                 <Line dataKey="avg" stroke={LINE} strokeWidth={2} dot={values.length <= 2 ? { r: 4, fill: LINE } : false}
                   activeDot={{ r: 5, stroke: '#fff', strokeWidth: 2, fill: LINE }} isAnimationActive={false} connectNulls={false} />
@@ -152,8 +177,8 @@ export default function DeviceHistory({ device }) {
                   <Td className="text-slate-500">{r.flags?.includes('uncalibrated') ? 'Not yet calibrated' : ''}</Td>
                 ) : (
                   <>
-                    <Td>{formatMetric(metric, r.range[0])}</Td>
-                    <Td>{formatMetric(metric, r.range[1])}</Td>
+                    <Td>{formatMetric(metric, r.range?.[0])}</Td>
+                    <Td>{formatMetric(metric, r.range?.[1])}</Td>
                     <Td>{r.count}</Td>
                   </>
                 )}

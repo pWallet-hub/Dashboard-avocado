@@ -1,40 +1,84 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Bug, Plus, RefreshCw, Pencil, Activity, CheckCircle2, AlertTriangle, Search } from 'lucide-react';
 import {
   listDiseaseCasesPage, reportDiseaseCase, updateDiseaseCase, listDiseaseRegistryPage, getDiseaseStatistics,
+  type DiseaseCase, type DiseaseCaseInput, type DiseaseCaseStatus, type DiseaseRegistryEntry, type DiseaseSeverity,
+  type DiseaseStatistics,
 } from '../../services/diseasesService';
-import { listFarmsPage } from '../../services/farmsService';
-import { listUsersPage } from '../../services/usersService';
+import { listFarmsPage, type Farm } from '../../services/farmsService';
+import { listUsersPage, type FarmerUser } from '../../services/usersService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
-  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,
+  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem, type Tone,
 } from '../../components/Ui/kit';
 
 const PAGE_SIZE = 15;
-const SEVERITIES = ['low', 'medium', 'high', 'critical'];
-const STATUSES = ['active', 'monitoring', 'treated', 'resolved'];
-const SEVERITY_TONE = { low: 'brand', medium: 'amber', high: 'rose', critical: 'rose' };
-const STATUS_TONE = { active: 'rose', monitoring: 'amber', treated: 'blue', resolved: 'brand' };
-const STATUS_TABS = [{ id: '', label: 'All' }, ...STATUSES.map((s) => ({ id: s, label: s[0].toUpperCase() + s.slice(1) }))];
+const SEVERITIES: DiseaseSeverity[] = ['low', 'medium', 'high', 'critical'];
+const STATUSES: DiseaseCaseStatus[] = ['active', 'monitoring', 'treated', 'resolved'];
+const SEVERITY_TONE: Record<DiseaseSeverity, Tone> = { low: 'brand', medium: 'amber', high: 'rose', critical: 'rose' };
+const STATUS_TONE: Record<DiseaseCaseStatus, Tone> = { active: 'rose', monitoring: 'amber', treated: 'blue', resolved: 'brand' };
+const STATUS_TABS: TabItem<DiseaseCaseStatus | ''>[] = [{ id: '', label: 'All' }, ...STATUSES.map((s) => ({ id: s, label: s[0].toUpperCase() + s.slice(1) }))];
 
-const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
-const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
-const farmLabel = (f) => f?.farmName || f?.farm_name || 'Unnamed farm';
-const emptyReport = () => ({ farmer_id: '', farm_id: '', disease_name: '', severity: 'low', affected_trees: '', symptoms: '', treatment: '', notes: '' });
+const cap = (s: string | null | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
+const fmtDate = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString() : '—');
+/** Farms from the API use farmName; some older payloads use farm_name. */
+export interface FarmNameFields {
+  farmName?: string | null;
+  farm_name?: string | null;
+}
+
+const farmLabel = (f: FarmNameFields | null | undefined) => f?.farmName || f?.farm_name || 'Unnamed farm';
+interface ReportForm {
+  farmer_id: string;
+  farm_id: string;
+  disease_name: string;
+  severity: DiseaseSeverity;
+  affected_trees: string;
+  symptoms: string;
+  treatment: string;
+  notes: string;
+}
+
+interface EditForm {
+  id: string;
+  case_number: string;
+  disease_name: string;
+  status: DiseaseCaseStatus;
+  severity: DiseaseSeverity;
+  affected_trees: number | string;
+  treatment: string;
+  notes: string;
+  resolved_date: string | null;
+}
+
+const emptyReport = (): ReportForm => ({ farmer_id: '', farm_id: '', disease_name: '', severity: 'low', affected_trees: '', symptoms: '', treatment: '', notes: '' });
 
 /** Pick a farmer (server-side search), then one of their farms. onChange gets { farmer_id, farm_id, farm }. */
-export const FarmerFarmPicker = ({ farmerId, farmId, onChange }) => {
+export interface FarmerFarmSelection {
+  farmer_id: string;
+  farm_id: string;
+  farm: Farm | null;
+}
+
+export interface FarmerFarmPickerProps {
+  farmerId: string;
+  farmId: string;
+  onChange: (selection: FarmerFarmSelection) => void;
+}
+
+export const FarmerFarmPicker = ({ farmerId, farmId, onChange }: FarmerFarmPickerProps) => {
   const [search, setSearch] = useState('');
-  const [farmers, setFarmers] = useState([]);
-  const [farms, setFarms] = useState([]);
+  const [farmers, setFarmers] = useState<FarmerUser[]>([]);
+  const [farms, setFarms] = useState<Farm[]>([]);
   const [loadingFarms, setLoadingFarms] = useState(false);
 
   useEffect(() => {
     let alive = true;
     const t = setTimeout(() => {
       listUsersPage('farmers', { search: search.trim() || undefined, limit: 50 })
-        .then((res) => alive && setFarmers(res.data))
+        .then((res) => alive && setFarmers(res.data as FarmerUser[])) // /users/farmers flattens the farmer profile onto each user
         .catch(() => alive && setFarmers([]));
     }, 300);
     return () => { alive = false; clearTimeout(t); };
@@ -82,18 +126,18 @@ export const FarmerFarmPicker = ({ farmerId, farmId, onChange }) => {
 
 export default function DiseaseCases() {
   const toast = useToast();
-  const [cases, setCases] = useState([]);
+  const [cases, setCases] = useState<DiseaseCase[]>([]);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState<DiseaseCaseStatus | ''>('');
   const [severity, setSeverity] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [stats, setStats] = useState(null);
-  const [registry, setRegistry] = useState([]);
+  const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<DiseaseStatistics | null>(null);
+  const [registry, setRegistry] = useState<DiseaseRegistryEntry[]>([]);
 
-  const [report, setReport] = useState(null);
-  const [editing, setEditing] = useState(null);
+  const [report, setReport] = useState<ReportForm | null>(null);
+  const [editing, setEditing] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -104,7 +148,7 @@ export default function DiseaseCases() {
       setCases(res.data);
       setPagination({ page: res.pagination.page || page, totalPages: res.pagination.totalPages || 1, total: res.pagination.total ?? res.data.length });
     } catch (err) {
-      setError(err.message || 'Failed to load disease cases');
+      setError((err as ApiError).message || 'Failed to load disease cases');
     } finally {
       setLoading(false);
     }
@@ -121,11 +165,13 @@ export default function DiseaseCases() {
     listDiseaseRegistryPage({ is_active: 'true', limit: 100 }).then((r) => setRegistry(r.data)).catch(() => setRegistry([]));
   }, [loadStats]);
 
-  const countBy = (list, key, value) => list?.find((x) => x[key] === value)?.count ?? 0;
+  const countBy = <K extends string>(list: (Record<K, string> & { count: number })[] | undefined, key: K, value: string) =>
+    list?.find((x) => x[key] === value)?.count ?? 0;
   const totalCases = stats ? stats.cases_by_status.reduce((s, x) => s + x.count, 0) : null;
 
-  const submitReport = async (e) => {
+  const submitReport = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!report) return;
     if (!report.farm_id) return toast.error('Select the farmer and farm');
     if (!report.disease_name.trim()) return toast.error('Enter the disease name');
     if (report.affected_trees !== '' && (!Number.isInteger(Number(report.affected_trees)) || Number(report.affected_trees) < 0)) {
@@ -133,13 +179,13 @@ export default function DiseaseCases() {
     }
     setSaving(true);
     try {
-      const payload = {
+      const payload: DiseaseCaseInput = {
         farm_id: report.farm_id,
         disease_name: report.disease_name.trim(),
         severity: report.severity,
       };
       if (report.affected_trees !== '') payload.affected_trees = Number(report.affected_trees);
-      ['symptoms', 'treatment', 'notes'].forEach((k) => { if (report[k].trim()) payload[k] = report[k].trim(); });
+      (['symptoms', 'treatment', 'notes'] as const).forEach((k) => { if (report[k].trim()) payload[k] = report[k].trim(); });
       const created = await reportDiseaseCase(payload);
       toast.success(`Case ${created?.case_number || ''} reported`.trim());
       setReport(null);
@@ -147,20 +193,21 @@ export default function DiseaseCases() {
       load();
       loadStats();
     } catch (err) {
-      toast.error(err.message || 'Failed to report case');
+      toast.error((err as ApiError).message || 'Failed to report case');
     } finally {
       setSaving(false);
     }
   };
 
-  const submitUpdate = async (e) => {
+  const submitUpdate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!editing) return;
     if (editing.affected_trees !== '' && (!Number.isInteger(Number(editing.affected_trees)) || Number(editing.affected_trees) < 0)) {
       return toast.error('Affected trees must be a whole number');
     }
     setSaving(true);
     try {
-      const payload = {
+      const payload: DiseaseCaseInput = {
         status: editing.status,
         severity: editing.severity,
         treatment: editing.treatment,
@@ -174,13 +221,13 @@ export default function DiseaseCases() {
       load();
       loadStats();
     } catch (err) {
-      toast.error(err.message || 'Failed to update case');
+      toast.error((err as ApiError).message || 'Failed to update case');
     } finally {
       setSaving(false);
     }
   };
 
-  const fmt = (n) => (n === null || n === undefined ? '—' : Number(n).toLocaleString());
+  const fmt = (n: number | null | undefined) => (n === null || n === undefined ? '—' : Number(n).toLocaleString());
 
   return (
     <Page>
@@ -266,7 +313,7 @@ export default function DiseaseCases() {
         }>
         {report && (
           <form id="report-case-form" onSubmit={submitReport} className="space-y-4" noValidate>
-            <FarmerFarmPicker farmerId={report.farmer_id} farmId={report.farm_id} onChange={(v) => setReport((r) => ({ ...r, ...v }))} />
+            <FarmerFarmPicker farmerId={report.farmer_id} farmId={report.farm_id} onChange={(v) => setReport((r) => (r ? { ...r, ...v } : r))} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Disease / pest" required className="sm:col-span-2" hint={registry.length ? 'Pick from the registry or type a name.' : undefined}>
                 <input className={inputClass} list="disease-registry" value={report.disease_name} onChange={(e) => setReport({ ...report, disease_name: e.target.value })} placeholder="e.g. Anthracnose" />
@@ -275,7 +322,7 @@ export default function DiseaseCases() {
                 </datalist>
               </Field>
               <Field label="Severity">
-                <select className={inputClass} value={report.severity} onChange={(e) => setReport({ ...report, severity: e.target.value })}>
+                <select className={inputClass} value={report.severity} onChange={(e) => setReport({ ...report, severity: e.target.value as DiseaseSeverity })}>
                   {SEVERITIES.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
                 </select>
               </Field>
@@ -306,12 +353,12 @@ export default function DiseaseCases() {
         {editing && (
           <form id="update-case-form" onSubmit={submitUpdate} className="grid grid-cols-1 gap-3 sm:grid-cols-2" noValidate>
             <Field label="Status">
-              <select className={inputClass} value={editing.status} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>
+              <select className={inputClass} value={editing.status} onChange={(e) => setEditing({ ...editing, status: e.target.value as DiseaseCaseStatus })}>
                 {STATUSES.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
               </select>
             </Field>
             <Field label="Severity">
-              <select className={inputClass} value={editing.severity} onChange={(e) => setEditing({ ...editing, severity: e.target.value })}>
+              <select className={inputClass} value={editing.severity} onChange={(e) => setEditing({ ...editing, severity: e.target.value as DiseaseSeverity })}>
                 {SEVERITIES.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
               </select>
             </Field>

@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { Store, Wallet, Pencil, RefreshCw } from 'lucide-react';
 import { getProfile, updateProfile } from '../../services/authService';
-import { getShopWallet, updateShop } from '../../services/shopService';
+import { getShopWallet, updateShop, type ShopWalletTransaction } from '../../services/shopService';
+import type { User } from '../../services/usersService';
+import type { PaginationMeta } from '../../services/productsService';
+import type { ApiError } from '../../services/apiClient';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';
 import { useToast } from '../../components/Ui/Toast';
 import {
@@ -13,7 +16,19 @@ import { useMyShop, ShopGate, rwf, fmtDate, fmtDateTime, humanize, errMsg } from
 const PHONE_RE = /^\+?[\d\s\-()]{10,15}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const Detail = ({ label, value }) => (
+interface WalletState {
+  rows: ShopWalletTransaction[];
+  pagination: Partial<PaginationMeta>;
+  balance: number;
+  loading: boolean;
+  error: string | null;
+}
+
+/** Both edit forms are flat string maps (account: full_name/phone; shop: the ShopCreate fields). */
+type EditForm = Record<string, string>;
+type InputEvent = ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>;
+
+const Detail = ({ label, value }: { label: string; value: ReactNode }) => (
   <div><dt className="text-sm text-slate-500">{label}</dt><dd className="mt-0.5 text-sm font-medium text-slate-900">{value || '—'}</dd></div>
 );
 
@@ -22,12 +37,12 @@ const ShopProfile = () => {
   const shopState = useMyShop();
   const { shop, setShop } = shopState;
 
-  const [profile, setProfile] = useState(null);
-  const [profileError, setProfileError] = useState(null);
-  const [wallet, setWallet] = useState({ rows: [], pagination: {}, balance: 0, loading: false, error: null });
+  const [profile, setProfile] = useState<User | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<WalletState>({ rows: [], pagination: {}, balance: 0, loading: false, error: null });
   const [walletPage, setWalletPage] = useState(1);
-  const [editing, setEditing] = useState(null); // 'account' | 'shop'
-  const [form, setForm] = useState({});
+  const [editing, setEditing] = useState<'account' | 'shop' | null>(null);
+  const [form, setForm] = useState<EditForm>({});
   const [saving, setSaving] = useState(false);
 
   const loadProfile = useCallback(async () => {
@@ -45,16 +60,17 @@ const ShopProfile = () => {
     setWallet((w) => ({ ...w, loading: true, error: null }));
     try {
       const res = await getShopWallet(shop.shop_number, { page: walletPage, limit: 10 });
-      setWallet({ rows: Array.isArray(res?.data) ? res.data : [], pagination: res?.meta?.pagination || {}, balance: res?.meta?.balance ?? shop.balance ?? 0, loading: false, error: null });
+      setWallet({ rows: Array.isArray(res?.data) ? res.data : [], pagination: (res?.meta?.pagination as Partial<PaginationMeta> | undefined) || {}, balance: (res?.meta?.balance as number | undefined) ?? shop.balance ?? 0, loading: false, error: null });
     } catch (e) {
       setWallet((w) => ({ ...w, loading: false, error: errMsg(e, 'Could not load wallet history') }));
     }
   }, [shop, walletPage]);
   useEffect(() => { loadWallet(); }, [loadWallet]);
 
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k: string) => (e: InputEvent) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const openAccount = () => { setForm({ full_name: profile?.full_name || '', phone: profile?.phone || '' }); setEditing('account'); };
   const openShop = () => {
+    if (!shop) return;
     setForm({
       shopName: shop.shopName || '', description: shop.description || '', province: shop.province || '', district: shop.district || '',
       ownerName: shop.ownerName || '', ownerEmail: shop.ownerEmail || '', ownerPhone: shop.ownerPhone || '',
@@ -62,7 +78,7 @@ const ShopProfile = () => {
     setEditing('shop');
   };
 
-  const save = async (e) => {
+  const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSaving(true);
     try {
@@ -76,6 +92,7 @@ const ShopProfile = () => {
         if (form.ownerName.trim().length < 2) throw new Error('Owner name must be at least 2 characters');
         if (form.ownerEmail && !EMAIL_RE.test(form.ownerEmail.trim())) throw new Error('Enter a valid owner email');
         if (form.ownerPhone && !PHONE_RE.test(form.ownerPhone.trim())) throw new Error('Enter a valid owner phone, e.g. +250788123456');
+        if (!shop) return;
         const payload = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, String(v).trim()]));
         const res = await updateShop(shop.shop_number, payload);
         setShop(res?.data || { ...shop, ...payload });
@@ -83,7 +100,8 @@ const ShopProfile = () => {
       }
       setEditing(null);
     } catch (err) {
-      const fieldErr = err?.response?.data?.errors?.[0]?.message;
+      const first = (err as ApiError | null)?.response?.data?.errors?.[0];
+      const fieldErr = typeof first === 'object' ? first?.message : undefined;
       toast.error(fieldErr || errMsg(err, 'Could not save changes'));
     } finally {
       setSaving(false);

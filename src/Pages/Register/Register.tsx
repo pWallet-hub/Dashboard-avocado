@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { UserPlus } from 'lucide-react';
-import { register } from '../../services/authService';
+import { register, type AuthResponse, type PendingRegistration, type RegisterInput } from '../../services/authService';
 import { uploadSingle } from '../../services/uploadService';
 import { updateFarmerInformation } from '../../services/farmer-information';
 import { inputClass } from '../../components/Ui/kit';
@@ -14,7 +14,29 @@ const ASSISTANCE_OPTIONS = ['irrigation', 'fertilizers', 'training', 'advisory',
 const IRRIGATION_SYSTEMS = ['None (rain-fed)', 'Drip irrigation', 'Sprinkler', 'Furrow', 'Manual watering'];
 const SOIL_TYPES = ['Loam', 'Clay', 'Sandy', 'Volcanic', 'Silt'];
 
-const initialFormData = {
+type RegisterRole = 'farmer' | 'agent' | 'shop_manager';
+
+interface RegisterForm {
+  email: string; password: string; full_name: string; phone: string; role: RegisterRole;
+  age: string; id_number: string; gender: string; marital_status: string; education_level: string;
+  province: string; district: string; sector: string; cell: string; village: string;
+  farm_age: string; planted: string; avocado_type: string; mixed_percentage: string; farm_size: string; tree_count: string; upi_number: string;
+  farm_province: string; farm_district: string; farm_sector: string; farm_cell: string; farm_village: string;
+  assistance: string[];
+  organic_certified: boolean; irrigation_system: string; soil_type: string;
+  specialization: string; experience: string; certification: string;
+  shopName: string; description: string;
+}
+
+/** What LocationPicker hands back. */
+interface PickedLocation {
+  province?: string; district?: string; sector?: string; cell?: string; village?: string;
+}
+
+const isPending = (d: AuthResponse | PendingRegistration | undefined): d is PendingRegistration =>
+  Boolean(d && 'pending_approval' in d && d.pending_approval);
+
+const initialFormData: RegisterForm = {
   // Account (all roles)
   email: '', password: '', full_name: '', phone: '', role: 'farmer',
   // Farmer
@@ -31,7 +53,12 @@ const initialFormData = {
   shopName: '', description: '',
 };
 
-function Section({ title, children }) {
+interface SectionProps {
+  title: ReactNode;
+  children?: ReactNode;
+}
+
+function Section({ title, children }: SectionProps) {
   return (
     <div className="mb-6">
       <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</h3>
@@ -40,7 +67,14 @@ function Section({ title, children }) {
   );
 }
 
-function Field({ label, required, full, children }) {
+interface FieldProps {
+  label: ReactNode;
+  required?: boolean;
+  full?: boolean;
+  children?: ReactNode;
+}
+
+function Field({ label, required, full, children }: FieldProps) {
   return (
     <div className={full ? 'sm:col-span-2' : ''}>
       <label className="block text-sm font-medium text-slate-700">
@@ -54,21 +88,21 @@ function Field({ label, required, full, children }) {
 
 export default function Register() {
   const [formData, setFormData] = useState(initialFormData);
-  const [profileImageFile, setProfileImageFile] = useState(null);
+  const [profileImageFile, setProfileImageFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  const set = (field, value) => setFormData(prev => ({ ...prev, [field]: value }));
+  const set = <K extends keyof RegisterForm>(field: K, value: RegisterForm[K]) => setFormData(prev => ({ ...prev, [field]: value }));
   /** LocationPicker → form fields with an optional prefix ('farm_'). */
-  const setLocation = (prefix) => (l) =>
+  const setLocation = (prefix: '' | 'farm_') => (l: PickedLocation) =>
     setFormData((prev) => ({
       ...prev,
       [`${prefix}province`]: l.province || '', [`${prefix}district`]: l.district || '', [`${prefix}sector`]: l.sector || '',
       [`${prefix}cell`]: l.cell || '', [`${prefix}village`]: l.village || '',
     }));
 
-  const toggleAssistance = (type) => {
+  const toggleAssistance = (type: string) => {
     setFormData(prev => ({
       ...prev,
       assistance: prev.assistance.includes(type)
@@ -100,7 +134,7 @@ export default function Register() {
     return null;
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const validationError = validate();
     if (validationError) {
@@ -112,7 +146,7 @@ export default function Register() {
     setError('');
 
     try {
-      const payload = { ...formData };
+      const payload: RegisterInput = { ...formData };
       // Numeric fields: send undefined instead of '' so the backend doesn't choke on empty strings.
       ['age', 'farm_age', 'mixed_percentage', 'farm_size', 'tree_count'].forEach((f) => {
         payload[f] = payload[f] === '' ? undefined : Number(payload[f]);
@@ -127,7 +161,7 @@ export default function Register() {
       const data = await register(payload);
 
       // Agent / shop-manager sign-ups wait for an administrator to activate them.
-      if (data?.pending_approval) {
+      if (isPending(data)) {
         navigate('/?registered=pending', { replace: true });
         return;
       }
@@ -154,7 +188,8 @@ export default function Register() {
       }
 
       navigate(`/dashboard/${data.user.role.replace('_', '-')}`);
-    } catch (err) {
+    } catch (error) {
+      const err = error as Error;
       setError(err.message || 'Registration failed. Please try again.');
     } finally {
       setLoading(false);
@@ -184,11 +219,11 @@ export default function Register() {
           <Section title="I am a...">
             <Field label="Role" required full>
               <div className="flex flex-wrap gap-3">
-                {[
+                {([
                   { value: 'farmer', label: 'Farmer' },
                   { value: 'agent', label: 'Agent' },
                   { value: 'shop_manager', label: 'Shop Manager' },
-                ].map(opt => (
+                ] satisfies { value: RegisterRole; label: string }[]).map(opt => (
                   <button
                     type="button"
                     key={opt.value}
@@ -408,7 +443,7 @@ export default function Register() {
                 />
               </div>
               <Field label="Description" required full>
-                <textarea className={inputClass} rows="3" value={formData.description} onChange={(e) => set('description', e.target.value)} disabled={loading} />
+                <textarea className={inputClass} rows={3} value={formData.description} onChange={(e) => set('description', e.target.value)} disabled={loading} />
               </Field>
             </Section>
           )}

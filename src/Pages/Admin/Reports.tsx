@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { FileText, Clock, CheckCircle2, AlertTriangle, Eye, Pencil, Trash2, Download, Plus, RefreshCw, Loader } from 'lucide-react';
 import {
   listReportsPage,
@@ -7,68 +7,108 @@ import {
   updateReport,
   deleteReport,
   exportReports,
+  type Report,
+  type ReportCreate,
+  type ReportLocation,
+  type ReportPriority,
+  type ReportStatistics,
+  type ReportStatus,
+  type ReportType,
+  type ReportUpdate,
 } from '../../services/reportsService';
-import { listUsersPage } from '../../services/usersService';
+import { listUsersPage, type User } from '../../services/usersService';
+import type { PaginationMeta } from '../../services/productsService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
   EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
+  type Tone,
 } from '../../components/Ui/kit';
 
 // Backend enums (dash-api prisma/schema.prisma: ReportType, ReportStatus, ReportPriority).
-const REPORT_TYPES = ['inspection', 'audit', 'assessment', 'survey', 'other'];
-const STATUSES = ['pending', 'in_progress', 'completed', 'cancelled'];
-const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
-const STATUS_TONES = { pending: 'amber', in_progress: 'blue', completed: 'brand', cancelled: 'slate' };
-const PRIORITY_TONES = { low: 'slate', medium: 'blue', high: 'amber', urgent: 'rose' };
+const REPORT_TYPES: ReportType[] = ['inspection', 'audit', 'assessment', 'survey', 'other'];
+const STATUSES: ReportStatus[] = ['pending', 'in_progress', 'completed', 'cancelled'];
+const PRIORITIES: ReportPriority[] = ['low', 'medium', 'high', 'urgent'];
+const STATUS_TONES: Record<ReportStatus, Tone> = { pending: 'amber', in_progress: 'blue', completed: 'brand', cancelled: 'slate' };
+const PRIORITY_TONES: Record<ReportPriority, Tone> = { low: 'slate', medium: 'blue', high: 'amber', urgent: 'rose' };
 
-const label = (v) => (v ? v.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : '—');
-const formatDate = (v, withTime = false) => {
+const label = (v: string | null | undefined) => (v ? v.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : '—');
+const formatDate = (v: string | null | undefined, withTime = false) => {
   if (!v) return '—';
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}) });
 };
 // location is JSON on the backend: a plain string from this page, or {lat, lng, address} from other clients.
-const formatLocation = (loc) => {
+const formatLocation = (loc: ReportLocation | null | undefined) => {
   if (!loc) return '—';
   if (typeof loc === 'string') return loc;
   if (loc.address) return loc.address;
   if (loc.lat !== undefined && loc.lng !== undefined) return `${Number(loc.lat).toFixed(4)}, ${Number(loc.lng).toFixed(4)}`;
   return '—';
 };
-const toDateTimeLocal = (v) => {
+const toDateTimeLocal = (v: string) => {
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return '';
-  const pad = (n) => String(n).padStart(2, '0');
+  const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-const emptyForm = {
+interface ReportForm {
+  title: string;
+  description: string;
+  report_type: ReportType;
+  priority: ReportPriority;
+  status: ReportStatus;
+  agent_id: string;
+  farmer_id: string;
+  scheduled_date: string;
+  location: string;
+  findings: string;
+  recommendations: string;
+  notes: string;
+}
+
+interface Filters {
+  report_type: string;
+  status: string;
+  agent_id: string;
+  date_from: string;
+  date_to: string;
+}
+
+interface FormState {
+  id?: string;
+  completedDate?: string | null;
+  values: ReportForm;
+}
+
+const emptyForm: ReportForm = {
   title: '', description: '', report_type: 'inspection', priority: 'medium', status: 'pending',
   agent_id: '', farmer_id: '', scheduled_date: '', location: '', findings: '', recommendations: '', notes: '',
 };
-const emptyFilters = { report_type: '', status: '', agent_id: '', date_from: '', date_to: '' };
+const emptyFilters: Filters = { report_type: '', status: '', agent_id: '', date_from: '', date_to: '' };
 
 const Reports = () => {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [reports, setReports] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [reports, setReports] = useState<Report[]>([]);
+  const [pagination, setPagination] = useState<Partial<PaginationMeta>>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState(emptyFilters);
-  const [stats, setStats] = useState(null);
+  const [filters, setFilters] = useState<Filters>(emptyFilters);
+  const [stats, setStats] = useState<ReportStatistics | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const [agents, setAgents] = useState([]);
-  const [farmers, setFarmers] = useState([]);
+  const [agents, setAgents] = useState<User[]>([]);
+  const [farmers, setFarmers] = useState<User[]>([]);
 
-  const [view, setView] = useState(null);
+  const [view, setView] = useState<Report | null>(null);
   const [statusSaving, setStatusSaving] = useState(false);
-  const [form, setForm] = useState(null); // { id?, values }
+  const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -84,7 +124,7 @@ const Reports = () => {
       setPagination(list.pagination);
       setStats(st);
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
       setReports([]);
     } finally {
       setLoading(false);
@@ -100,15 +140,15 @@ const Reports = () => {
     listUsersPage('farmers', { limit: 100 }).then((r) => setFarmers(r.data)).catch(() => setFarmers([]));
   }, []);
 
-  const agentName = (id, fallback) => fallback?.full_name || agents.find((a) => a.id === id)?.full_name || '—';
-  const farmerName = (id) => (id ? farmers.find((f) => f.id === id)?.full_name || 'Unknown farmer' : '—');
+  const agentName = (id: string, fallback?: { full_name?: string } | null) => fallback?.full_name || agents.find((a) => a.id === id)?.full_name || '—';
+  const farmerName = (id: string | null) => (id ? farmers.find((f) => f.id === id)?.full_name || 'Unknown farmer' : '—');
 
-  const setFilter = (k, v) => {
+  const setFilter = (k: keyof Filters, v: string) => {
     setFilters((f) => ({ ...f, [k]: v }));
     setPage(1);
   };
 
-  const openForm = (report) => {
+  const openForm = (report: Report | null) => {
     if (report) {
       setForm({
         id: report.id,
@@ -132,16 +172,18 @@ const Reports = () => {
       setForm({ values: { ...emptyForm, agent_id: agents.length === 1 ? agents[0].id : '' } });
     }
   };
-  const setValue = (k, v) => setForm((f) => ({ ...f, values: { ...f.values, [k]: v } }));
+  // Select values are the enum options listed below (DOM boundary).
+  const setValue = (k: keyof ReportForm, v: string) => setForm((f) => f && ({ ...f, values: { ...f.values, [k]: v } }));
 
-  const submitForm = async (e) => {
+  const submitForm = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!form) return;
     const v = form.values;
     if (!v.title.trim() || !v.description.trim() || !v.location.trim() || !v.scheduled_date || !v.agent_id) {
       toast.error('Title, description, agent, scheduled date and location are required');
       return;
     }
-    const payload = {
+    const payload: ReportCreate & Pick<ReportUpdate, 'status' | 'completed_date'> = {
       title: v.title.trim(),
       description: v.description.trim(),
       report_type: v.report_type,
@@ -169,29 +211,29 @@ const Reports = () => {
       setForm(null);
       load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setSaving(false);
     }
   };
 
-  const changeStatus = async (report, status) => {
+  const changeStatus = async (report: Report, status: ReportStatus) => {
     setStatusSaving(true);
     try {
-      const payload = { status };
+      const payload: ReportUpdate = { status };
       if (status === 'completed' && !report.completed_date) payload.completed_date = new Date().toISOString();
       const updated = await updateReport(report.id, payload);
       setView((cur) => (cur ? { ...cur, ...updated } : cur));
       toast.success(`Report marked ${label(status).toLowerCase()}`);
       load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setStatusSaving(false);
     }
   };
 
-  const remove = async (report) => {
+  const remove = async (report: Report) => {
     const ok = await confirm(`Delete report “${report.title}”? This cannot be undone.`, { title: 'Delete report', confirmLabel: 'Delete' });
     if (!ok) return;
     try {
@@ -200,7 +242,7 @@ const Reports = () => {
       if (reports.length === 1 && page > 1) setPage(page - 1);
       else load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     }
   };
 
@@ -216,7 +258,7 @@ const Reports = () => {
         to: filters.date_to,
       });
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setExporting(false);
     }
@@ -359,7 +401,7 @@ const Reports = () => {
               <div>
                 <h3 className="text-xs font-medium uppercase tracking-wide text-slate-500">Attachments</h3>
                 <ul className="mt-1 list-inside list-disc text-slate-700">
-                  {view.attachments.map((a) => <li key={a} className="truncate">{a.split('/').pop()}</li>)}
+                  {view.attachments.map((a: string) => <li key={a} className="truncate">{a.split('/').pop()}</li>)}
                 </ul>
               </div>
             )}

@@ -2,18 +2,30 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CheckCircle2, XCircle, Loader2, AlertTriangle } from 'lucide-react';
 import logo from '../../assets/image/LOGO_-_Avocado_Society_of_Rwanda.png';
-import { verifyCard } from '../../services/membershipService';
+import { verifyCard, type MembershipStatus, type PublicCard } from '../../services/membershipService';
 import { CardFront } from '../../components/Profile/MembershipCard';
 
 
-const VERDICT = {
+interface Verdict {
+  ok: boolean;
+  title: string;
+  text: string;
+}
+
+interface CheckState {
+  loading?: boolean;
+  card?: PublicCard;
+  error?: string;
+}
+
+const VERDICT: Record<MembershipStatus, Verdict> = {
   active: { ok: true, title: 'Valid member', text: 'This card belongs to a registered member of the Avocado Society of Rwanda.' },
   expiring: { ok: true, title: 'Valid member', text: 'Valid today. The membership is due for renewal soon.' },
   expired: { ok: false, title: 'Membership expired', text: 'This person was a member, but the card has not been renewed.' },
   suspended: { ok: false, title: 'Membership suspended', text: 'This card is not valid at the moment.' },
 };
 
-const AGENT_VERDICT = {
+const AGENT_VERDICT: Partial<Record<MembershipStatus, Verdict>> & { suspended: Verdict } = {
   active: { ok: true, title: 'Active field agent', text: 'This person is a field agent (VBA) of the Avocado Society of Rwanda.' },
   suspended: { ok: false, title: 'Not an active agent', text: 'This staff card is no longer valid. Do not accept services or payments on behalf of ASR.' },
 };
@@ -24,12 +36,13 @@ const AGENT_VERDICT = {
  */
 export default function VerifyMember() {
   const { token } = useParams();
-  const [state, setState] = useState({ loading: true });
+  const [state, setState] = useState<CheckState>({ loading: true });
 
   useEffect(() => {
-    verifyCard(token)
+    // The route always has :token; an empty string makes verifyCard reject like a bad token would.
+    verifyCard(token ?? '')
       .then((card) => setState({ card }))
-      .catch((error) => setState({ error: error.message }));
+      .catch((error: Error) => setState({ error: error.message }));
   }, [token]);
 
   const { card, error, loading } = state;
@@ -57,7 +70,7 @@ export default function VerifyMember() {
               <p className="mt-1 text-sm text-slate-600">{error}</p>
               <p className="mt-4 text-xs text-slate-500">If you think this is a mistake, contact the Avocado Society of Rwanda or a field agent (VBA).</p>
             </div>
-          ) : (
+          ) : v && card ? (
             <>
               <div className={`flex items-center gap-3 px-5 py-4 ${v.ok ? 'bg-brand-600' : 'bg-rose-600'} text-white`}>
                 {v.ok ? <CheckCircle2 className="h-8 w-8 shrink-0" /> : <XCircle className="h-8 w-8 shrink-0" />}
@@ -73,7 +86,7 @@ export default function VerifyMember() {
                 Check that the photo matches the person showing the card. Checked {new Date().toLocaleString('en-GB')}.
               </p>
             </>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

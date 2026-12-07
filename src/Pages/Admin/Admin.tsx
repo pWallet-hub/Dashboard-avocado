@@ -3,24 +3,24 @@ import { Link } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Sprout, UserCheck, Store, ShoppingCart, Receipt, BarChart2, ClipboardList, ShieldCheck, Coins, RefreshCw, ArrowRight, Package,
 } from 'lucide-react';
-import { getDashboardStatistics, getFarmerAnalytics } from '../../services/analyticsService';
-import { listUsersPage } from '../../services/usersService';
-import { listTransactionsPage, getTransactionsSummary } from '../../services/marketStorageService';
-import { getAllShops } from '../../services/shopService';
-import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, EmptyState, Spinner } from '../../components/Ui/kit';
+import { getDashboardStatistics, getFarmerAnalytics, type DashboardStatistics, type FarmerAnalytics } from '../../services/analyticsService';
+import { listUsersPage, type User } from '../../services/usersService';
+import { listTransactionsPage, getTransactionsSummary, type Transaction, type TransactionsSummary } from '../../services/marketStorageService';
+import { getAllShops, type Shop } from '../../services/shopService';
+import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, EmptyState, Spinner, type Tone } from '../../components/Ui/kit';
 
 const BASE = '/dashboard/admin';
-const label = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
-const rwf = (n) => `${Math.round(Number(n) || 0).toLocaleString()} RWF`;
-const ago = (v) => {
+const label = (s: string | null | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
+const rwf = (n: unknown) => `${Math.round(Number(n) || 0).toLocaleString()} RWF`;
+const ago = (v: string | null | undefined) => {
   if (!v) return '';
   const mins = Math.round((Date.now() - new Date(v).getTime()) / 60000);
   if (mins < 60) return `${Math.max(mins, 1)} min ago`;
   if (mins < 1440) return `${Math.round(mins / 60)} h ago`;
   return new Date(v).toLocaleDateString();
 };
-const roleTone = { farmer: 'brand', agent: 'blue', shop_manager: 'amber', admin: 'slate' };
-const ok = (p) => p.catch(() => null);
+const roleTone: Record<string, Tone> = { farmer: 'brand', agent: 'blue', shop_manager: 'amber', admin: 'slate' };
+const ok = <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
 
 const QUICK_LINKS = [
   { to: `${BASE}/users`, icon: Sprout, title: 'Manage growers', text: 'Register, verify and edit growers' },
@@ -31,8 +31,17 @@ const QUICK_LINKS = [
   { to: `${BASE}/statistics`, icon: BarChart2, title: 'System usage', text: 'Charts across the platform' },
 ];
 
+interface DashboardData {
+  dash: DashboardStatistics | null;
+  farmers: FarmerAnalytics | null;
+  txSummary: TransactionsSummary | null;
+  shops: Shop[] | null;
+  recentUsers: User[] | undefined;
+  recentTx: Transaction[] | undefined;
+}
+
 export default function Admin() {
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -52,12 +61,12 @@ export default function Admin() {
   useEffect(() => { load(); }, [load]);
 
   const user = (() => {
-    try { return JSON.parse(localStorage.getItem('user') || '{}'); } catch { return {}; }
+    try { return JSON.parse(localStorage.getItem('user') || '{}') as { full_name?: string }; } catch { return {} as { full_name?: string }; }
   })();
   const d = data?.dash;
-  const byRole = d?.users?.byRole || {};
+  const byRole: Record<string, number | undefined> = d?.users?.byRole || {};
   const pendingGrowers = data?.farmers?.by_verification_status?.pending;
-  const v = (x) => (loading || x === undefined || x === null ? '—' : x);
+  const v = (x: string | number | null | undefined) => (loading || x === undefined || x === null ? '—' : x);
 
   return (
     <Page>
@@ -138,7 +147,7 @@ export default function Admin() {
             </Link>
           ))}
         </div>
-        {pendingGrowers > 0 && (
+        {(pendingGrowers ?? 0) > 0 && (
           <Link to={`${BASE}/users`} className="mt-4 flex items-center gap-2 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 hover:bg-amber-100">
             <ShieldCheck className="h-4 w-4" /> {pendingGrowers} grower profiles are waiting for verification.
           </Link>

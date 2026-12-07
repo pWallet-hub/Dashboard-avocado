@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import Register from './Register';
-import { register } from '../../services/authService';
+import { register, type AuthResponse } from '../../services/authService';
 
 vi.mock('../../services/authService', () => ({
   register: vi.fn(),
@@ -46,11 +46,11 @@ describe('Register page', () => {
   });
 
   it('submits the farmer form and navigates to the dashboard on success', async () => {
-    register.mockResolvedValue({
+    vi.mocked(register).mockResolvedValue({
       token: 'tok',
       refreshToken: 'refresh',
       user: { id: '1', email: 'farmer@example.com', role: 'farmer', full_name: 'Test Farmer' },
-    });
+    } as AuthResponse);
 
     renderRegister();
 

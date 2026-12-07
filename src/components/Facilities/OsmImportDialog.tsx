@@ -3,19 +3,27 @@ import { Search, Download } from 'lucide-react';
 import { Dialog, Button, Field, inputClass, Table, Td, Badge, EmptyState, Spinner } from '../Ui/kit';
 import { useToast } from '../Ui/Toast';
 import { ALL_DISTRICTS } from '../../utils/rwanda';
-import { OSM_TYPES, facilityTypeLabel, searchOsmFacilities, importOsmFacilities } from '../../services/facilitiesService';
+import {
+  OSM_TYPES, facilityTypeLabel, searchOsmFacilities, importOsmFacilities, type FacilityType, type OsmSearchResult,
+} from '../../services/facilitiesService';
 
 /**
  * Find markets, banks/SACCOs, agro-input shops, government offices… on
  * OpenStreetMap and add the ones you pick to the facility directory.
  * Places already in the directory are flagged and unticked.
  */
-export default function OsmImportDialog({ onClose, onImported }) {
+export interface OsmImportDialogProps {
+  onClose: () => void;
+  /** Called after facilities were added. */
+  onImported?: () => void;
+}
+
+export default function OsmImportDialog({ onClose, onImported }: OsmImportDialogProps) {
   const toast = useToast();
   const [district, setDistrict] = useState('');
-  const [types, setTypes] = useState(['market', 'sacco_bank', 'input_supplier']);
-  const [result, setResult] = useState(null);
-  const [picked, setPicked] = useState(new Set());
+  const [types, setTypes] = useState<FacilityType[]>(['market', 'sacco_bank', 'input_supplier']);
+  const [result, setResult] = useState<OsmSearchResult | null>(null);
+  const [picked, setPicked] = useState(new Set<string>());
   const [busy, setBusy] = useState(false);
 
   const search = async () => {
@@ -26,26 +34,27 @@ export default function OsmImportDialog({ onClose, onImported }) {
       setResult(r);
       setPicked(new Set(r.items.filter((i) => !i.already_in_directory).map((i) => i.external_id)));
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   const save = async () => {
+    if (!result) return; // the Add button only shows with a result
     setBusy(true);
     try {
       const r = await importOsmFacilities(result.items.filter((i) => picked.has(i.external_id)));
       toast.success(`${r.created} facilities added${r.skipped_already_imported ? ` (${r.skipped_already_imported} were already there)` : ''}`);
       onImported?.();
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const toggle = (id) => setPicked((cur) => {
+  const toggle = (id: string) => setPicked((cur) => {
     const n = new Set(cur);
     if (n.has(id)) n.delete(id);
     else n.add(id);

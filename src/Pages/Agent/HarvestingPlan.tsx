@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarDays, Send, Sprout, Tractor, ClipboardList } from 'lucide-react';
 import {
   createHarvestingPlanRequest,
   createHarvestRequest,
   listServiceRequestsForAgentPage,
+  type ServicePriority,
+  type ServiceRequest,
 } from '../../services/serviceRequestsService';
+import type { FarmerUser } from '../../services/usersService';
+import type { ApiError } from '../../services/apiClient';
 import { statusMeta, formatDate } from '../Admin/serviceRequests/helpers';
 import { useToast } from '../../components/Ui/Toast';
 import {
@@ -18,8 +22,30 @@ const today = () => new Date().toISOString().slice(0, 10);
 const EQUIPMENT = ['Harvesting poles', 'Picking bags', 'Crates', 'Ladders', 'Pruning shears', 'Transport vehicle'];
 const MARKETS = ['Local market', 'Export', 'Processing / oil', 'Cooperative collection'];
 
-const emptyPlan = () => ({ plannedHarvestDate: '', estimatedYield: '', farmSize: '', laborRequirement: '', marketTarget: '', priority: 'medium', notes: '' });
-const emptyDay = () => ({ harvestDateFrom: '', harvestDateTo: '', treesToHarvest: '', workersNeeded: '', equipmentNeeded: [], priority: 'medium', notes: '' });
+type RequestKind = 'plan' | 'day';
+
+interface PlanForm {
+  plannedHarvestDate: string;
+  estimatedYield: string;
+  farmSize: string;
+  laborRequirement: string;
+  marketTarget: string;
+  priority: ServicePriority;
+  notes: string;
+}
+
+interface DayForm {
+  harvestDateFrom: string;
+  harvestDateTo: string;
+  treesToHarvest: string;
+  workersNeeded: string;
+  equipmentNeeded: string[];
+  priority: ServicePriority;
+  notes: string;
+}
+
+const emptyPlan = (): PlanForm => ({ plannedHarvestDate: '', estimatedYield: '', farmSize: '', laborRequirement: '', marketTarget: '', priority: 'medium', notes: '' });
+const emptyDay = (): DayForm => ({ harvestDateFrom: '', harvestDateTo: '', treesToHarvest: '', workersNeeded: '', equipmentNeeded: [], priority: 'medium', notes: '' });
 
 /**
  * Agent files a harvesting plan (POST /service-requests/harvesting-plan) or a
@@ -31,39 +57,39 @@ export default function HarvestingPlan() {
   const toast = useToast();
   const me = localStorage.getItem('id');
 
-  const [kind, setKind] = useState('plan');
-  const [farmer, setFarmer] = useState(null);
+  const [kind, setKind] = useState<RequestKind>('plan');
+  const [farmer, setFarmer] = useState<FarmerUser | null>(null);
   const [location, setLocation] = useState(farmerLocation(null));
   const [plan, setPlan] = useState(emptyPlan);
   const [day, setDay] = useState(emptyDay);
   const [saving, setSaving] = useState(false);
 
-  const [recent, setRecent] = useState([]);
+  const [recent, setRecent] = useState<ServiceRequest[]>([]);
   const [recentLoading, setRecentLoading] = useState(true);
-  const [recentError, setRecentError] = useState(null);
+  const [recentError, setRecentError] = useState<string | null>(null);
 
   const serviceType = kind === 'plan' ? 'harvesting_plan' : 'harvest';
   const loadRecent = useCallback(async () => {
     setRecentLoading(true);
     setRecentError(null);
     try {
-      const res = await listServiceRequestsForAgentPage(me, { service_type: serviceType, limit: 5 });
+      const res = await listServiceRequestsForAgentPage(me as string, { service_type: serviceType, limit: 5 });
       setRecent(res.data);
     } catch (err) {
-      setRecentError(err.message);
+      setRecentError((err as ApiError).message);
     } finally {
       setRecentLoading(false);
     }
   }, [me, serviceType]);
   useEffect(() => { loadRecent(); }, [loadRecent]);
 
-  const pickFarmer = (f) => {
+  const pickFarmer = (f: FarmerUser | null) => {
     setFarmer(f);
     setLocation(farmerLocation(f));
     if (f?.farm_size && !plan.farmSize) setPlan((p) => ({ ...p, farmSize: String(f.farm_size) }));
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!farmer) return toast.error('Select the farmer this request is for');
     if (!location.province.trim()) return toast.error('Province is required');
@@ -104,19 +130,19 @@ export default function HarvestingPlan() {
       toast.success(`Request filed for ${farmer.full_name}. It is now waiting for admin approval.`);
       loadRecent();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setSaving(false);
     }
   };
 
-  const toggleEquipment = (item) =>
+  const toggleEquipment = (item: string) =>
     setDay((d) => ({ ...d, equipmentNeeded: d.equipmentNeeded.includes(item) ? d.equipmentNeeded.filter((x) => x !== item) : [...d.equipmentNeeded, item] }));
 
-  const priorityField = (value, onChange) => (
+  const priorityField = (value: ServicePriority, onChange: (priority: ServicePriority) => void) => (
     <Field label="Priority">
-      <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
-        {['low', 'medium', 'high', 'urgent'].map((p) => <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>)}
+      <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value as ServicePriority)}>
+        {(['low', 'medium', 'high', 'urgent'] as const).map((p) => <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>)}
       </select>
     </Field>
   );

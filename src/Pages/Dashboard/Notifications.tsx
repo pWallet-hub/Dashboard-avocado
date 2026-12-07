@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, CheckCheck, Check, Trash2, RefreshCw, Info, CheckCircle2, AlertTriangle, XCircle, ShoppingCart } from 'lucide-react';
-import { listNotifications, markAsRead, markAllAsRead, deleteNotification } from '../../services/notificationsService';
+import {
+  listNotifications, markAsRead, markAllAsRead, deleteNotification,
+  type Notification, type NotificationType,
+} from '../../services/notificationsService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
-import { Page, PageHeader, Card, Badge, Button, EmptyState, ErrorState, Spinner, Pagination } from '../../components/Ui/kit';
+import { Page, PageHeader, Card, Badge, Button, EmptyState, ErrorState, Spinner, Pagination, type IconType } from '../../components/Ui/kit';
 
-const TYPE_META = {
+const TYPE_META: Record<NotificationType, { icon: IconType; cls: string }> = {
   success: { icon: CheckCircle2, cls: 'bg-brand-50 text-brand-700' },
   warning: { icon: AlertTriangle, cls: 'bg-amber-50 text-amber-700' },
   error: { icon: XCircle, cls: 'bg-rose-50 text-rose-700' },
@@ -16,7 +19,7 @@ const TYPE_META = {
 
 const PAGE_SIZE = 20;
 
-const when = (v) => {
+const when = (v: string) => {
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -26,13 +29,13 @@ const when = (v) => {
 export default function Notifications() {
   const toast = useToast();
   const confirm = useConfirm();
-  const [items, setItems] = useState([]);
+  const [items, setItems] = useState<Notification[]>([]);
   const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, total: 0 });
+  const [pagination, setPagination] = useState<{ totalPages: number; total: number }>({ totalPages: 1, total: 0 });
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -43,7 +46,7 @@ export default function Notifications() {
       setPagination(res?.meta?.pagination || { totalPages: 1, total: 0 });
       setUnread(res?.meta?.unreadCount ?? 0);
     } catch (e) {
-      setError(e.message || 'Failed to load notifications');
+      setError((e as Error).message || 'Failed to load notifications');
     } finally {
       setLoading(false);
     }
@@ -53,14 +56,14 @@ export default function Notifications() {
     load();
   }, [load]);
 
-  const read = async (n) => {
+  const read = async (n: Notification) => {
     setBusy(n.id);
     try {
       await markAsRead(n.id);
       setItems((list) => list.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
       setUnread((u) => Math.max(0, u - 1));
     } catch (e) {
-      toast.error(e.message || 'Failed to mark as read');
+      toast.error((e as Error).message || 'Failed to mark as read');
     } finally {
       setBusy(null);
     }
@@ -74,13 +77,13 @@ export default function Notifications() {
       setUnread(0);
       toast.success('All notifications marked as read');
     } catch (e) {
-      toast.error(e.message || 'Failed to mark all as read');
+      toast.error((e as Error).message || 'Failed to mark all as read');
     } finally {
       setBusy(null);
     }
   };
 
-  const remove = async (n) => {
+  const remove = async (n: Notification) => {
     const ok = await confirm(`Delete the notification “${n.title}”?`, { title: 'Delete notification', confirmLabel: 'Delete' });
     if (!ok) return;
     setBusy(n.id);
@@ -90,7 +93,7 @@ export default function Notifications() {
       if (items.length === 1 && page > 1) setPage(page - 1);
       else await load();
     } catch (e) {
-      toast.error(e.message || 'Failed to delete notification');
+      toast.error((e as Error).message || 'Failed to delete notification');
     } finally {
       setBusy(null);
     }

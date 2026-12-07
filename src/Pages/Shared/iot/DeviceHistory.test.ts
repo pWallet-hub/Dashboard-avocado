@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { toRows } from './chartRows';
 import { formatMetric, ago } from '../../../services/iotService';
 
-const t = (min) => new Date(Date.UTC(2026, 11, 7, 6, 0) + min * 60000).toISOString();
+const t = (min: number) => new Date(Date.UTC(2026, 11, 7, 6, 0) + min * 60000).toISOString();
 
 describe('toRows', () => {
   it('keeps consecutive raw readings and inserts a break where readings are missing', () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { KeyRound, Loader2 } from "lucide-react";
 import AuthShell, { authInput, authButton, AuthMessage } from '../../components/Layout/AuthShell';
@@ -38,7 +38,7 @@ function ResetPassword() {
     return true;
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLoading(true);
     setMessage('');
@@ -49,10 +49,12 @@ function ResetPassword() {
     }
 
     try {
-      await resetPassword(token, newPassword);
+      // validateForm() returned false when the token is missing.
+      await resetPassword(token as string, newPassword);
       navigate('/?resetSuccess=1');
     } catch (error) {
-      setMessage(error.message || 'Failed to reset password. Please try again.');
+      const err = error as Error;
+      setMessage(err.message || 'Failed to reset password. Please try again.');
     } finally {
       setLoading(false);
     }

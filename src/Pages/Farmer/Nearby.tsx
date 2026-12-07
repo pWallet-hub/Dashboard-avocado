@@ -1,18 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer, CircleMarker, Tooltip, useMap } from 'react-leaflet';
+import type { LatLngTuple } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   Compass, UserCheck, Store, Phone, Navigation, LocateFixed, RefreshCw, Warehouse, Plane, ShoppingBasket, Snowflake,
   Factory, Sprout, Landmark, Building2, MapPin, Package,
 } from 'lucide-react';
 import { BaseLayers } from '../../components/Map/FarmMapView';
-import { getNearby, currentPosition, directionsUrl, facilityTypeLabel, FACILITY_TYPES } from '../../services/facilitiesService';
+import {
+  getNearby, currentPosition, directionsUrl, facilityTypeLabel, FACILITY_TYPES,
+  type FacilityType, type Nearby as NearbyResult,
+} from '../../services/facilitiesService';
 import { useToast } from '../../components/Ui/Toast';
-import { Page, PageHeader, Card, Badge, Button, EmptyState, Spinner, ErrorState, Tabs } from '../../components/Ui/kit';
+import { Page, PageHeader, Card, Badge, Button, EmptyState, Spinner, ErrorState, Tabs, type IconType, type TabItem } from '../../components/Ui/kit';
 import { RWANDA_CENTER } from '../../utils/rwanda';
 
-const TYPE_ICONS = {
+const TYPE_ICONS: Record<FacilityType, IconType> = {
   market: ShoppingBasket,
   collection_center: Warehouse,
   cold_storage: Snowflake,
@@ -29,9 +33,9 @@ const TYPE_ICONS = {
 
 const COLORS = { origin: '#dc2626', agent: '#2563eb', shop: '#a16207', facility: '#15803d' };
 
-const km = (d, approx) => (d == null ? '—' : `${approx ? '≈ ' : ''}${d < 1 ? '< 1' : d.toLocaleString()} km`);
+const km = (d: number | null | undefined, approx?: boolean) => (d == null ? '—' : `${approx ? '≈ ' : ''}${d < 1 ? '< 1' : d.toLocaleString()} km`);
 
-function FitTo({ points }) {
+function FitTo({ points }: { points: LatLngTuple[] }) {
   const map = useMap();
   useEffect(() => {
     if (points.length > 1) map.fitBounds(points, { padding: [30, 30], maxZoom: 13 });
@@ -40,20 +44,31 @@ function FitTo({ points }) {
   return null;
 }
 
-const CallButton = ({ phone }) =>
+const CallButton = ({ phone }: { phone: string | null | undefined }) =>
   phone ? (
     <a href={`tel:${phone}`} className="inline-flex h-8 items-center gap-1 rounded-lg bg-brand-600 px-3 text-xs font-medium text-white hover:bg-brand-700">
       <Phone className="h-3.5 w-3.5" /> Call
     </a>
   ) : null;
 
-const DirectionsButton = ({ lat, lng }) => (
+const DirectionsButton = ({ lat, lng }: { lat: number; lng: number }) => (
   <a href={directionsUrl(lat, lng)} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50">
     <Navigation className="h-3.5 w-3.5" /> Directions
   </a>
 );
 
-const Row = ({ icon: Icon, tone, title, subtitle, distance, badges, actions }) => (
+interface RowProps {
+  icon: IconType;
+  /** Tailwind classes for the icon tile. */
+  tone: string;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  distance: ReactNode;
+  badges?: ReactNode;
+  actions?: ReactNode;
+}
+
+const Row = ({ icon: Icon, tone, title, subtitle, distance, badges, actions }: RowProps) => (
   <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
     <div className="flex min-w-0 items-start gap-3">
       <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon className="h-5 w-5" /></span>
@@ -76,18 +91,19 @@ const Row = ({ icon: Icon, tone, title, subtitle, distance, badges, actions }) =
  */
 export default function Nearby() {
   const toast = useToast();
-  const [state, setState] = useState({ loading: true });
-  const [position, setPosition] = useState(null); // { lat, lng } from the phone, when shared
+  const [state, setState] = useState<{ loading: boolean; data?: NearbyResult; error?: string | null }>({ loading: true });
+  /** From the phone's GPS, when shared. */
+  const [position, setPosition] = useState<{ lat: number; lng: number } | null>(null);
   const [locating, setLocating] = useState(false);
   const [tab, setTab] = useState('all');
 
-  const load = useCallback(async (pos) => {
+  const load = useCallback(async (pos: { lat: number; lng: number } | null) => {
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
       const data = await getNearby({ limit: 6, ...(pos && { lat: pos.lat, lng: pos.lng }) });
       setState({ loading: false, data });
     } catch (error) {
-      setState({ loading: false, error: error.message });
+      setState({ loading: false, error: (error as Error).message });
     }
   }, []);
 
@@ -102,7 +118,7 @@ export default function Nearby() {
       setPosition(pos);
       await load(pos);
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setLocating(false);
     }
@@ -121,18 +137,18 @@ export default function Nearby() {
 
   const points = useMemo(() => {
     if (!data?.origin) return [];
-    const pts = [[data.origin.lat, data.origin.lng]];
+    const pts: LatLngTuple[] = [[data.origin.lat, data.origin.lng]];
     facilityGroups.forEach((g) => g.items.slice(0, 3).forEach((f) => pts.push([f.latitude, f.longitude])));
     return pts;
   }, [data, facilityGroups]);
 
-  const tabs = [
+  const tabs: TabItem[] = [
     { id: 'all', label: 'All' },
     { id: 'agents', label: 'Agents', count: data?.agents?.length ?? 0 },
     { id: 'shops', label: 'Input shops', count: data?.shops?.length ?? 0 },
     ...facilityGroups.map((g) => ({ id: g.value, label: g.plural, count: g.items.length })),
   ];
-  const show = (id) => tab === 'all' || tab === id;
+  const show = (id: string) => tab === 'all' || tab === id;
 
   return (
     <Page>

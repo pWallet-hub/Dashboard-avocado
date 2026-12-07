@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ClipboardList, RefreshCw, Eye, XCircle, Pencil, Star, CalendarCheck, Bug, MapPin } from 'lucide-react';
 import {
@@ -6,13 +6,18 @@ import {
   getServiceRequest,
   cancelServiceRequest,
   submitServiceRequestFeedback,
+  type HarvestDetails,
+  type ListPagination,
+  type PestManagementDetails,
+  type PropertyEvaluationDetails,
+  type ServiceRequest,
 } from '../../services/serviceRequestsService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
-import { Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs } from '../../components/Ui/kit';
+import { Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem } from '../../components/Ui/kit';
 import { serviceTypeLabel, requestStatusMeta, REQUEST_STATUSES, formatDate, formatLocation, currentUserId, rwf, errMsg } from './farmerShared';
 
-const TYPE_TABS = [
+const TYPE_TABS: TabItem[] = [
   { id: '', label: 'All' },
   { id: 'harvest', label: 'Harvesting' },
   { id: 'pest_control', label: 'Pest management' },
@@ -23,27 +28,30 @@ const TYPE_TABS = [
 
 const PAGE_SIZE = 10;
 
-const scheduleOf = (r) => {
-  const h = r.harvest_details || {};
-  const d = r.pest_management_details || {};
+/** pest_management_details holds pest details, or property-evaluation details for service_type 'other'. */
+type PestOrEvaluationDetails = Partial<PestManagementDetails> & Partial<PropertyEvaluationDetails>;
+
+const scheduleOf = (r: ServiceRequest) => {
+  const h: Partial<HarvestDetails> = r.harvest_details || {};
+  const d: PestOrEvaluationDetails = r.pest_management_details || {};
   if (r.scheduled_date) return formatDate(r.scheduled_date);
   if (h.harvest_date_from) return `${formatDate(h.harvest_date_from)} – ${formatDate(h.harvest_date_to)}`;
   if (d.visit_start_date) return `${formatDate(d.visit_start_date)} – ${formatDate(d.visit_end_date)}`;
   return '—';
 };
 
-const Detail = ({ label, children }) => (
+const Detail = ({ label, children }: { label: ReactNode; children?: ReactNode }) => (
   <div>
     <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
     <dd className="mt-0.5 text-sm text-slate-900">{children || '—'}</dd>
   </div>
 );
 
-const isImage = (url) => typeof url === 'string' && /^https?:\/\//.test(url) && !/\.pdf($|\?)/i.test(url);
+const isImage = (url: unknown): url is string => typeof url === 'string' && /^https?:\/\//.test(url) && !/\.pdf($|\?)/i.test(url);
 
-function RequestDetails({ r }) {
-  const h = r.harvest_details || {};
-  const d = r.pest_management_details || {};
+function RequestDetails({ r }: { r: ServiceRequest }) {
+  const h: Partial<HarvestDetails> = r.harvest_details || {};
+  const d: PestOrEvaluationDetails = r.pest_management_details || {};
   const pd = d.property_details || {};
   const photos = [...(Array.isArray(r.attachments) ? r.attachments : []), ...(Array.isArray(h.harvest_images) ? h.harvest_images : [])].filter(isImage);
   const status = requestStatusMeta(r.status);
@@ -116,15 +124,15 @@ export default function MyServiceRequests() {
   const [type, setType] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({ totalPages: 1, total: 0 });
+  const [rows, setRows] = useState<ServiceRequest[]>([]);
+  const [pagination, setPagination] = useState<Partial<ListPagination>>({ totalPages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [busyId, setBusyId] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const [viewing, setViewing] = useState(null);
+  const [viewing, setViewing] = useState<ServiceRequest | null>(null);
   const [viewLoading, setViewLoading] = useState(false);
-  const [feedbackFor, setFeedbackFor] = useState(null);
+  const [feedbackFor, setFeedbackFor] = useState<ServiceRequest | null>(null);
   const [feedback, setFeedback] = useState({ rating: 5, comment: '' });
   const [sendingFeedback, setSendingFeedback] = useState(false);
 
@@ -151,7 +159,7 @@ export default function MyServiceRequests() {
     load();
   }, [load]);
 
-  const open = async (r) => {
+  const open = async (r: ServiceRequest) => {
     setViewing(r);
     setViewLoading(true);
     try {
@@ -163,7 +171,7 @@ export default function MyServiceRequests() {
     }
   };
 
-  const cancel = async (r) => {
+  const cancel = async (r: ServiceRequest) => {
     const ok = await confirm(`Cancel ${serviceTypeLabel(r.service_type).toLowerCase()} request ${r.request_number}? This cannot be undone.`, {
       title: 'Cancel request',
       confirmLabel: 'Cancel request',
@@ -183,6 +191,8 @@ export default function MyServiceRequests() {
   };
 
   const sendFeedback = async () => {
+    // The dialog that calls this is only open while feedbackFor is set.
+    if (!feedbackFor) return;
     setSendingFeedback(true);
     try {
       await submitServiceRequestFeedback(feedbackFor.id, { rating: Number(feedback.rating), comment: feedback.comment.trim() });
@@ -196,7 +206,7 @@ export default function MyServiceRequests() {
     }
   };
 
-  const actionsFor = (r) => (
+  const actionsFor = (r: ServiceRequest) => (
     <div className="flex items-center gap-1">
       <button type="button" onClick={() => open(r)} aria-label={`View ${r.request_number}`} className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100">
         <Eye className="h-4 w-4" />

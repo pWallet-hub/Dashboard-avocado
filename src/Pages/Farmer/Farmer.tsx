@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Home, ClipboardList, Trees, LineChart, PackageCheck, CalendarCheck, Bug, MapPin, ShoppingBag, GraduationCap,
   CloudSun, Bell, ArrowRight, TrendingUp, TrendingDown, Sparkles, Compass, Phone, UserCheck, Lightbulb, IdCard,
 } from 'lucide-react';
-import { getFarmerInformation } from '../../services/farmer-information';
-import { listServiceRequestsForFarmerPage } from '../../services/serviceRequestsService';
-import { getPriceSummary, PRICE_TYPES, labelFor } from '../../services/marketPricesService';
-import { getHarvestLotSummary } from '../../services/harvestLotsService';
-import { listNotifications } from '../../services/notificationsService';
-import { listOpportunities, getOpportunityInsights, opportunityTypeLabel } from '../../services/opportunitiesService';
-import { getNearby, facilityTypeLabel } from '../../services/facilitiesService';
+import { getFarmerInformation, type FarmerInformation, type FarmerProfile, type FarmerUserInfo } from '../../services/farmer-information';
+import { listServiceRequestsForFarmerPage, type ServiceRequest, type ServiceStatus } from '../../services/serviceRequestsService';
+import { getPriceSummary, PRICE_TYPES, labelFor, type PriceSummaryRow } from '../../services/marketPricesService';
+import { getHarvestLotSummary, type HarvestLotSummary } from '../../services/harvestLotsService';
+import { listNotifications, type Notification } from '../../services/notificationsService';
+import { listOpportunities, getOpportunityInsights, opportunityTypeLabel, type Opportunity, type PriceInsight } from '../../services/opportunitiesService';
+import { getNearby, facilityTypeLabel, type Nearby, type NearbyFacility } from '../../services/facilitiesService';
 import ProfileCompletion from '../../components/Profile/ProfileCompletion';
 import { Page, PageHeader, Card, StatGrid, StatCard, Badge, EmptyState, Spinner } from '../../components/Ui/kit';
 import { serviceTypeLabel, requestStatusMeta, formatDate, currentUser, rwf } from './farmerShared';
@@ -28,15 +28,38 @@ const QUICK_ACTIONS = [
   { to: '/dashboard/farmer/Weather', icon: CloudSun, label: 'Weather' },
 ];
 
-const OPEN_STATUSES = ['pending', 'approved', 'assigned', 'in_progress'];
+const OPEN_STATUSES: ServiceStatus[] = ['pending', 'approved', 'assigned', 'in_progress'];
 
-const MoreLink = ({ to, children }) => (
+/** A summary row that has a price (rows without one are dropped). */
+type PricedRow = PriceSummaryRow & { average_price: number };
+
+/** Each section is undefined when its call failed. */
+interface OverviewState {
+  loading: boolean;
+  profile?: Partial<FarmerProfile>;
+  userInfo?: FarmerUserInfo;
+  profileFailed?: boolean;
+  requests?: ServiceRequest[];
+  requestsTotal?: number;
+  openRequests?: number;
+  prices?: PricedRow[];
+  lots?: HarvestLotSummary;
+  notifications?: Notification[];
+  unread?: number;
+  opportunities?: Opportunity[];
+  opportunitiesTotal?: number;
+  insights?: PriceInsight[];
+  nearby?: Nearby;
+  nearbyError?: string | null;
+}
+
+const MoreLink = ({ to, children }: { to: string; children: ReactNode }) => (
   <Link to={to} className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:underline">
     {children} <ArrowRight className="h-4 w-4" />
   </Link>
 );
 
-const Unavailable = ({ onRetry }) => (
+const Unavailable = ({ onRetry }: { onRetry: () => void }) => (
   <div className="py-6 text-center text-sm text-slate-500">
     Couldn&apos;t load this section.{' '}
     <button type="button" onClick={onRetry} className="font-medium text-brand-700 hover:underline">Try again</button>
@@ -45,7 +68,7 @@ const Unavailable = ({ onRetry }) => (
 
 export default function Farmer() {
   const user = currentUser();
-  const [state, setState] = useState({ loading: true });
+  const [state, setState] = useState<OverviewState>({ loading: true });
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true }));
@@ -61,17 +84,19 @@ export default function Farmer() {
       getOpportunityInsights(),
       getNearby({ limit: 1 }),
     ]);
-    const ok = (r) => (r.status === 'fulfilled' ? r.value : undefined);
+    const ok = <T,>(r: PromiseSettledResult<T>): T | undefined => (r.status === 'fulfilled' ? r.value : undefined);
     const infoData = ok(info);
+    // Older API versions sent the record without the envelope.
+    const infoBody = (infoData?.data || infoData) as Partial<FarmerInformation> | undefined;
     setState({
       loading: false,
-      profile: (infoData?.data || infoData)?.farmer_profile,
-      userInfo: (infoData?.data || infoData)?.user_info,
+      profile: infoBody?.farmer_profile,
+      userInfo: infoBody?.user_info,
       profileFailed: info.status === 'rejected',
       requests: ok(requests)?.data,
       requestsTotal: ok(requests)?.pagination?.total,
       openRequests: ok(openCount)?.reduce((sum, r) => sum + (r.pagination?.total || 0), 0),
-      prices: ok(prices)?.summary?.filter((p) => p.average_price != null),
+      prices: ok(prices)?.summary?.filter((p): p is PricedRow => p.average_price != null),
       lots: ok(lots),
       notifications: ok(notes)?.data,
       unread: ok(notes)?.meta?.unreadCount,
@@ -79,7 +104,7 @@ export default function Farmer() {
       opportunitiesTotal: ok(opps)?.pagination?.total,
       insights: ok(insights)?.insights,
       nearby: ok(nearby),
-      nearbyError: nearby.status === 'rejected' ? nearby.reason?.message : null,
+      nearbyError: nearby.status === 'rejected' ? (nearby.reason as Error | undefined)?.message : null,
     });
     // `user` comes from localStorage and is stable for the session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -92,7 +117,7 @@ export default function Farmer() {
   const { loading, profile, userInfo, requests, prices, lots, notifications, opportunities, insights, nearby } = state;
   const nearestAgent = nearby?.agents?.[0];
   const nearestPlaces = nearby
-    ? Object.values(nearby.facilities || {}).map((list) => list[0]).filter(Boolean).sort((a, b) => a.distance_km - b.distance_km).slice(0, 4)
+    ? Object.values(nearby.facilities || {}).map((list) => list?.[0]).filter((f): f is NearbyFacility => Boolean(f)).sort((a, b) => a.distance_km - b.distance_km).slice(0, 4)
     : [];
   const name = userInfo?.full_name || user?.full_name || 'Farmer';
   const farmGate = prices?.find((p) => p.price_type === 'farm_gate');
@@ -268,7 +293,7 @@ export default function Farmer() {
               ) : (
                 <ul className="divide-y divide-slate-100">
                   {prices.map((p) => {
-                    const up = p.change_pct > 0;
+                    const up = (p.change_pct ?? 0) > 0;
                     const Trend = up ? TrendingUp : TrendingDown;
                     return (
                       <li key={p.price_type} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">

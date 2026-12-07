@@ -4,16 +4,28 @@ import {
   LayoutDashboard, ClipboardList, CalendarClock, Users, Trees, Play, ArrowRight, RefreshCw,
   UserPlus, CalendarDays, Bug, FileText, QrCode, ShoppingBag, TrendingUp,
 } from 'lucide-react';
-import { listServiceRequestsForAgentPage } from '../../services/serviceRequestsService';
-import { listVisitsPage } from '../../services/visitsService';
-import { listFarmers } from '../../services/usersService';
+import { listServiceRequestsForAgentPage, type ServiceRequest } from '../../services/serviceRequestsService';
+import { listVisitsPage, type Visit } from '../../services/visitsService';
+import { listFarmers, type Pagination } from '../../services/usersService';
+import type { ApiError } from '../../services/apiClient';
 import { listFarmsPage } from '../../services/farmsService';
 import { statusMeta, typeLabel, uiType, formatDate } from '../Admin/serviceRequests/helpers';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, EmptyState, ErrorState, Spinner, Table, Td,
 } from '../../components/Ui/kit';
 
-const OPEN = ['approved', 'assigned', 'in_progress'];
+const OPEN: string[] = ['approved', 'assigned', 'in_progress'];
+
+interface Overview {
+  waiting: number;
+  inProgress: number;
+  completed: number;
+  openRequests: ServiceRequest[];
+  visits: Visit[];
+  overdueVisits: number;
+  farmers: number;
+  farms: number;
+}
 
 const QUICK_ACTIONS = [
   { to: '/dashboard/agent/FarmerList', icon: UserPlus, label: 'Register a farmer' },
@@ -28,7 +40,7 @@ const QUICK_ACTIONS = [
   { to: '/dashboard/agent/Report', icon: FileText, label: 'Submit a report' },
 ];
 
-const fmtWhen = (v) => {
+const fmtWhen = (v: string) => {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
@@ -43,21 +55,23 @@ export default function Agent() {
     name = '';
   }
 
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const count = async (status) => (await listServiceRequestsForAgentPage(me, { status, limit: 1 })).pagination.total || 0;
+      // `me` comes from localStorage; the route guard ensures an agent is signed in.
+      const agentId = me as string;
+      const count = async (status: string) => (await listServiceRequestsForAgentPage(agentId, { status, limit: 1 })).pagination.total || 0;
       const [assigned, approved, inProgress, completed, recent, visits, farmers, farms] = await Promise.all([
         count('assigned'),
         count('approved'),
         count('in_progress'),
         count('completed'),
-        listServiceRequestsForAgentPage(me, { limit: 50 }),
+        listServiceRequestsForAgentPage(agentId, { limit: 50 }),
         listVisitsPage({ status: 'scheduled', limit: 50 }),
         listFarmers({ limit: 1 }),
         listFarmsPage({ limit: 1 }),
@@ -70,14 +84,14 @@ export default function Agent() {
         openRequests: recent.data.filter((r) => OPEN.includes(r.status)).slice(0, 6),
         visits: visits.data
           .filter((v) => new Date(v.scheduled_at).getTime() >= now)
-          .sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))
+          .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime())
           .slice(0, 5),
         overdueVisits: visits.data.filter((v) => new Date(v.scheduled_at).getTime() < now).length,
-        farmers: farmers?.meta?.pagination?.total ?? 0,
+        farmers: (farmers?.meta?.pagination as Pagination | undefined)?.total ?? 0,
         farms: farms.pagination.total ?? 0,
       });
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
     } finally {
       setLoading(false);
     }

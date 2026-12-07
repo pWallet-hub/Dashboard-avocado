@@ -1,17 +1,25 @@
 import { Link } from 'react-router-dom';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback, useEffect, useState, type Dispatch, type FormEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type SetStateAction,
+} from 'react';
 import * as XLSX from 'xlsx';
 import {
   Sprout, Plus, Search, Download, Eye, Pencil, Trash2, Power, CheckCircle2, XCircle, Users as UsersIcon, ShieldCheck, Clock, KeyRound, IdCard } from 'lucide-react';
-import { createFarmer, updateUser, deleteUser, updateUserStatus } from '../../services/usersService';
+import {
+  createFarmer, updateUser, deleteUser, updateUserStatus,
+  type CreatedUser, type FarmerCreate, type Pagination as PageInfo, type UserStatus, type UserUpdate,
+} from '../../services/usersService';
 import {
   listFarmerProfiles, getFarmerProfileById, updateFarmerProfileById, verifyFarmerProfile,
+  type FarmerInformation, type FarmerProfile, type FarmerProfileFields, type FarmerUserInfo, type ListFarmerProfilesOptions,
 } from '../../services/farmer-information';
+import type { ApiEnvelope } from '../../services/apiClient';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS, ALL_DISTRICTS } from '../../utils/rwanda';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
+  type Tone,
 } from '../../components/Ui/kit';
 
 const PAGE_SIZE = 15;
@@ -19,40 +27,50 @@ const GENDERS = ['Male', 'Female', 'Other'];
 const MARITAL = ['Single', 'Married', 'Divorced', 'Widowed'];
 const EDUCATION = ['Primary', 'Secondary', 'University', 'None'];
 const ASSISTANCE = ['Training', 'Financial Support', 'Equipment', 'Technical Advice'];
-const INT_FIELDS = ['age', 'farm_age', 'tree_count'];
-const FLOAT_FIELDS = ['farm_size', 'mixed_percentage'];
+const INT_FIELDS: string[] = ['age', 'farm_age', 'tree_count'];
+const FLOAT_FIELDS: string[] = ['farm_size', 'mixed_percentage'];
 const PROFILE_FIELDS = [
   'age', 'id_number', 'gender', 'marital_status', 'education_level', 'province', 'district', 'sector', 'cell', 'village',
   'farm_province', 'farm_district', 'farm_sector', 'farm_cell', 'farm_village', 'farm_age', 'planted', 'avocado_type',
   'mixed_percentage', 'farm_size', 'tree_count', 'upi_number', 'assistance',
-];
+] as const;
+type ProfileField = (typeof PROFILE_FIELDS)[number];
 
-const emptyFarmer = () => ({
+/** Form fields edited as text (everything except the assistance checkboxes). */
+type GrowerTextField = 'full_name' | 'email' | 'phone' | Exclude<ProfileField, 'assistance'>;
+type GrowerForm = Record<GrowerTextField, string> & { assistance: string[] };
+
+const emptyFarmer = (): GrowerForm => ({
   full_name: '', email: '', phone: '', age: '', id_number: '', gender: '', marital_status: '', education_level: '',
   province: '', district: '', sector: '', cell: '', village: '',
   farm_province: '', farm_district: '', farm_sector: '', farm_cell: '', farm_village: '',
   farm_age: '', planted: '', avocado_type: '', mixed_percentage: '', farm_size: '', tree_count: '', upi_number: '', assistance: [],
 });
 
-const errMsg = (e, fallback) => e?.response?.data?.errors?.[0]?.msg || e?.response?.data?.message || e?.message || fallback;
-const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : '—');
-const verificationTone = { verified: 'brand', rejected: 'rose', pending: 'amber' };
+/** Error shape this page reads: an ApiError whose envelope may carry express-validator style errors. */
+type ErrorLike = { message?: string; response?: { data?: { errors?: Array<{ msg?: string }>; message?: string } } } | null | undefined;
+const errMsg = (e: unknown, fallback: string): string => {
+  const err = e as ErrorLike;
+  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
+};
+const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleDateString() : '—');
+const verificationTone: Record<string, Tone> = { verified: 'brand', rejected: 'rose', pending: 'amber' };
 
 /** Convert form strings into the typed payload the API expects; drop blanks. */
-function toProfilePayload(form) {
-  const out = {};
+function toProfilePayload(form: GrowerForm): Partial<FarmerProfileFields> {
+  const out: Record<string, unknown> = {};
   PROFILE_FIELDS.forEach((k) => {
+    if (k === 'assistance') { out.assistance = Array.isArray(form.assistance) ? form.assistance : []; return; }
     const v = form[k];
-    if (k === 'assistance') { out.assistance = Array.isArray(v) ? v : []; return; }
     if (v === '' || v === null || v === undefined) return;
     if (INT_FIELDS.includes(k)) out[k] = parseInt(v, 10);
     else if (FLOAT_FIELDS.includes(k)) out[k] = parseFloat(v);
     else out[k] = typeof v === 'string' ? v.trim() : v;
   });
-  return out;
+  return out as Partial<FarmerProfileFields>;
 }
 
-function useDebounced(value, delay = 350) {
+function useDebounced<T>(value: T, delay = 350): T {
   const [v, setV] = useState(value);
   useEffect(() => {
     const t = setTimeout(() => setV(value), delay);
@@ -61,7 +79,16 @@ function useDebounced(value, delay = 350) {
   return v;
 }
 
-const Select = ({ value, onChange, options, placeholder, ...rest }) => (
+type SelectOption = string | { value: string; label: string };
+
+interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange'> {
+  value: string;
+  onChange: (value: string) => void;
+  options: SelectOption[];
+  placeholder?: string;
+}
+
+const Select = ({ value, onChange, options, placeholder, ...rest }: SelectProps) => (
   <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)} {...rest}>
     {placeholder !== undefined && <option value="">{placeholder}</option>}
     {options.map((o) => (typeof o === 'string' ? <option key={o} value={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>))}
@@ -69,14 +96,20 @@ const Select = ({ value, onChange, options, placeholder, ...rest }) => (
 );
 
 /** Shared create/edit form body for a grower. */
-function FarmerForm({ form, setForm, includeAccount }) {
-  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}), ...(k === 'farm_province' ? { farm_district: '' } : {}) }));
-  const text = (k, label, props = {}) => (
+interface FarmerFormProps {
+  form: GrowerForm;
+  setForm: Dispatch<SetStateAction<GrowerForm>>;
+  includeAccount: boolean;
+}
+
+function FarmerForm({ form, setForm, includeAccount }: FarmerFormProps) {
+  const set = (k: GrowerTextField) => (v: string) => setForm((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}), ...(k === 'farm_province' ? { farm_district: '' } : {}) }));
+  const text = (k: GrowerTextField, label: string, props: InputHTMLAttributes<HTMLInputElement> = {}) => (
     <Field label={label} required={props.required}>
       <input className={inputClass} value={form[k] ?? ''} onChange={(e) => set(k)(e.target.value)} {...props} />
     </Field>
   );
-  const toggleAssist = (a) => setForm((f) => ({ ...f, assistance: f.assistance?.includes(a) ? f.assistance.filter((x) => x !== a) : [...(f.assistance || []), a] }));
+  const toggleAssist = (a: string) => setForm((f) => ({ ...f, assistance: f.assistance?.includes(a) ? f.assistance.filter((x) => x !== a) : [...(f.assistance || []), a] }));
   return (
     <div className="space-y-6">
       {includeAccount && (
@@ -143,41 +176,65 @@ function FarmerForm({ form, setForm, includeAccount }) {
   );
 }
 
-const Detail = ({ label, value }) => (
+const Detail = ({ label, value }: { label: ReactNode; value: ReactNode }) => (
   <div>
     <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
     <dd className="mt-0.5 text-sm text-slate-900">{value === null || value === undefined || value === '' ? '—' : value}</dd>
   </div>
 );
 
+interface Filters {
+  province: string;
+  district: string;
+  verification_status: string;
+  status: string;
+}
+
+type GrowerDialog =
+  | { type: 'create' }
+  | { type: 'edit'; row: FarmerInformation }
+  | { type: 'view'; row: FarmerInformation; loading?: boolean; detail?: FarmerInformation; error?: string }
+  | { type: 'created'; user: CreatedUser };
+
+interface Counts {
+  all: number;
+  verified: number;
+  pending: number;
+  inactive: number;
+}
+
+/** meta.pagination of a list response (meta is untyped in ApiEnvelope). */
+const pageInfo = (r: ApiEnvelope<unknown> | undefined) => r?.meta?.pagination as Partial<PageInfo> | undefined;
+
 export default function Users() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [rows, setRows] = useState<FarmerInformation[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageInfo>>({});
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounced(search);
-  const [filters, setFilters] = useState({ province: '', district: '', verification_status: '', status: '' });
-  const [counts, setCounts] = useState(null);
+  const [filters, setFilters] = useState<Filters>({ province: '', district: '', verification_status: '', status: '' });
+  const [counts, setCounts] = useState<Counts | null>(null);
 
-  const [dialog, setDialog] = useState(null); // { type: 'create'|'edit'|'view'|'created', ... }
-  const [form, setForm] = useState(emptyFarmer);
+  const [dialog, setDialog] = useState<GrowerDialog | null>(null);
+  const [form, setForm] = useState<GrowerForm>(emptyFarmer);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  const query = { search: debouncedSearch, ...filters };
+  // Filter values are plain strings from the selects; '' means no filter and the service drops blanks.
+  const query = { search: debouncedSearch, ...filters } as ListFarmerProfilesOptions;
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await listFarmerProfiles({ page, limit: PAGE_SIZE, search: debouncedSearch, ...filters });
+      const res = await listFarmerProfiles({ page, limit: PAGE_SIZE, search: debouncedSearch, ...(filters as ListFarmerProfilesOptions) });
       setRows(Array.isArray(res?.data) ? res.data : []);
-      setPagination(res?.meta?.pagination || {});
+      setPagination(pageInfo(res) || {});
     } catch (e) {
       setError(errMsg(e, 'Failed to load growers'));
     } finally {
@@ -187,7 +244,7 @@ export default function Users() {
 
   const loadCounts = useCallback(async () => {
     try {
-      const total = (r) => r?.meta?.pagination?.total ?? 0;
+      const total = (r: ApiEnvelope<unknown>) => pageInfo(r)?.total ?? 0;
       const [all, verified, pending, inactive] = await Promise.all([
         listFarmerProfiles({ limit: 1 }),
         listFarmerProfiles({ limit: 1, verification_status: 'verified' }),
@@ -205,29 +262,34 @@ export default function Users() {
   useEffect(() => { setPage(1); }, [debouncedSearch, filters]);
 
   const refresh = () => { load(); loadCounts(); };
-  const setFilter = (k) => (v) => setFilters((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}) }));
+  const setFilter = (k: keyof Filters) => (v: string) => setFilters((f) => ({ ...f, [k]: v, ...(k === 'province' ? { district: '' } : {}) }));
 
   const openCreate = () => { setForm(emptyFarmer()); setDialog({ type: 'create' }); };
 
-  const openView = async (row) => {
+  const openView = async (row: FarmerInformation) => {
     setDialog({ type: 'view', row, loading: true });
     try {
       const res = await getFarmerProfileById(row.farmer_id);
-      setDialog({ type: 'view', row, detail: res?.data || res });
+      setDialog({ type: 'view', row, detail: (res?.data || res) as FarmerInformation });
     } catch (e) {
       setDialog({ type: 'view', row, detail: row, error: errMsg(e, 'Could not load the latest profile') });
     }
   };
 
-  const openEdit = (row) => {
-    const p = row.farmer_profile || {};
-    const next = { ...emptyFarmer(), full_name: row.user_info?.full_name || '', phone: row.user_info?.phone || '', email: row.user_info?.email || '' };
-    PROFILE_FIELDS.forEach((k) => { if (p[k] !== null && p[k] !== undefined) next[k] = k === 'assistance' ? p[k] : String(p[k]); });
+  const openEdit = (row: FarmerInformation) => {
+    const p: Partial<FarmerProfile> = row.farmer_profile || {};
+    const next: GrowerForm = { ...emptyFarmer(), full_name: row.user_info?.full_name || '', phone: row.user_info?.phone || '', email: row.user_info?.email || '' };
+    PROFILE_FIELDS.forEach((k) => {
+      if (p[k] !== null && p[k] !== undefined) {
+        if (k === 'assistance') next.assistance = p.assistance as string[];
+        else next[k] = String(p[k]);
+      }
+    });
     setForm(next);
     setDialog({ type: 'edit', row });
   };
 
-  const submitCreate = async (e) => {
+  const submitCreate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!form.full_name.trim() || !form.email.trim() || !form.gender) {
       toast.error('Full name, email and gender are required');
@@ -235,7 +297,8 @@ export default function Users() {
     }
     setSaving(true);
     try {
-      const payload = { full_name: form.full_name.trim(), email: form.email.trim(), ...toProfilePayload(form) };
+      // gender is checked above.
+      const payload = { full_name: form.full_name.trim(), email: form.email.trim(), ...toProfilePayload(form) } as FarmerCreate;
       if (form.phone.trim()) payload.phone = form.phone.trim();
       const created = await createFarmer(payload);
       toast.success(`Grower ${created?.full_name || ''} created`);
@@ -248,13 +311,15 @@ export default function Users() {
     }
   };
 
-  const submitEdit = async (e) => {
+  const submitEdit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // The edit form is only rendered for the edit dialog.
+    if (dialog?.type !== 'edit') return;
     const { row } = dialog;
     if (form.full_name.trim().length < 2) { toast.error('Full name must be at least 2 characters'); return; }
     setSaving(true);
     try {
-      const account = { full_name: form.full_name.trim() };
+      const account: UserUpdate = { full_name: form.full_name.trim() };
       if (form.phone.trim()) account.phone = form.phone.trim();
       await updateUser(row.farmer_id, account);
       await updateFarmerProfileById(row.farmer_id, toProfilePayload(form));
@@ -268,8 +333,8 @@ export default function Users() {
     }
   };
 
-  const toggleStatus = async (row) => {
-    const next = row.user_info?.status === 'active' ? 'inactive' : 'active';
+  const toggleStatus = async (row: FarmerInformation) => {
+    const next: UserStatus = row.user_info?.status === 'active' ? 'inactive' : 'active';
     const ok = await confirm(`${next === 'inactive' ? 'Deactivate' : 'Reactivate'} ${row.user_info?.full_name}? ${next === 'inactive' ? 'They will no longer be able to sign in.' : ''}`, {
       confirmLabel: next === 'inactive' ? 'Deactivate' : 'Reactivate', danger: next === 'inactive',
     });
@@ -283,7 +348,7 @@ export default function Users() {
     }
   };
 
-  const remove = async (row) => {
+  const remove = async (row: FarmerInformation) => {
     const ok = await confirm(`Delete ${row.user_info?.full_name}? This permanently removes the account and cannot be undone.`, { confirmLabel: 'Delete' });
     if (!ok) return;
     try {
@@ -296,8 +361,8 @@ export default function Users() {
     }
   };
 
-  const verify = async (status) => {
-    const profileId = dialog?.detail?.farmer_profile?.id;
+  const verify = async (status: 'verified' | 'rejected') => {
+    const profileId = dialog?.type === 'view' ? dialog.detail?.farmer_profile?.id : undefined;
     if (!profileId) { toast.error('This grower has no profile record to verify yet'); return; }
     const ok = await confirm(`${status === 'verified' ? 'Verify' : 'Reject'} this grower's profile?`, {
       confirmLabel: status === 'verified' ? 'Verify' : 'Reject', danger: status !== 'verified',
@@ -307,7 +372,9 @@ export default function Users() {
     try {
       await verifyFarmerProfile(profileId, status);
       toast.success(status === 'verified' ? 'Profile verified' : 'Profile rejected');
-      setDialog((d) => ({ ...d, detail: { ...d.detail, farmer_profile: { ...d.detail.farmer_profile, verification_status: status } } }));
+      setDialog((d) => (d?.type === 'view' && d.detail
+        ? { ...d, detail: { ...d.detail, farmer_profile: { ...d.detail.farmer_profile, verification_status: status } } }
+        : d));
       refresh();
     } catch (e) {
       toast.error(errMsg(e, 'Failed to update verification'));
@@ -319,14 +386,14 @@ export default function Users() {
   const exportExcel = async () => {
     setExporting(true);
     try {
-      const all = [];
+      const all: FarmerInformation[] = [];
       for (let p = 1; p <= 50; p += 1) {
         const res = await listFarmerProfiles({ page: p, limit: 100, ...query });
         all.push(...(res?.data || []));
-        if (!res?.meta?.pagination?.hasNext) break;
+        if (!pageInfo(res)?.hasNext) break;
       }
       if (!all.length) { toast.info('Nothing to export'); return; }
-      const sheet = all.map(({ user_info: u = {}, farmer_profile: f = {} }) => ({
+      const sheet = all.map(({ user_info: u = {}, farmer_profile: f = {} }: { user_info?: Partial<FarmerUserInfo>; farmer_profile?: Partial<FarmerProfile> }) => ({
         'Full name': u.full_name, Email: u.email, Phone: u.phone, Status: u.status, Verification: f.verification_status,
         Gender: f.gender, Age: f.age, 'National ID': f.id_number, Province: f.province, District: f.district, Sector: f.sector,
         Cell: f.cell, Village: f.village, 'Farm province': f.farm_province, 'Farm district': f.farm_district, 'Farm sector': f.farm_sector,
@@ -346,9 +413,9 @@ export default function Users() {
   };
 
   const hasFilters = debouncedSearch || Object.values(filters).some(Boolean);
-  const detail = dialog?.detail;
-  const dp = detail?.farmer_profile || {};
-  const du = detail?.user_info || {};
+  const detail = dialog?.type === 'view' ? dialog.detail : undefined;
+  const dp: Partial<FarmerProfile> = detail?.farmer_profile || {};
+  const du: Partial<FarmerUserInfo> = detail?.user_info || {};
 
   return (
     <Page>
@@ -400,8 +467,8 @@ export default function Users() {
           <>
             <Table head={['Grower', 'Phone', 'Location', 'Farm', 'Verification', 'Status', '']}>
               {rows.map((row) => {
-                const u = row.user_info || {};
-                const f = row.farmer_profile || {};
+                const u: Partial<FarmerUserInfo> = row.user_info || {};
+                const f: Partial<FarmerProfile> = row.farmer_profile || {};
                 return (
                   <tr key={row.farmer_id} className="hover:bg-slate-50">
                     <Td>
@@ -411,7 +478,7 @@ export default function Users() {
                     <Td>{u.phone || '—'}</Td>
                     <Td>{[f.district, f.province].filter(Boolean).join(', ') || '—'}</Td>
                     <Td>{f.tree_count ? `${f.tree_count} trees` : '—'}{f.farm_size ? ` · ${f.farm_size} ha` : ''}</Td>
-                    <Td><Badge tone={verificationTone[f.verification_status] || 'slate'}>{f.verification_status || 'pending'}</Badge></Td>
+                    <Td><Badge tone={verificationTone[f.verification_status ?? ''] || 'slate'}>{f.verification_status || 'pending'}</Badge></Td>
                     <Td><Badge tone={u.status === 'active' ? 'brand' : 'slate'}>{u.status || '—'}</Badge></Td>
                     <Td className="text-right">
                       <div className="flex justify-end gap-1">
@@ -488,7 +555,7 @@ export default function Users() {
             <div className="space-y-5">
               {dialog.error && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{dialog.error}</p>}
               <div className="flex flex-wrap gap-2">
-                <Badge tone={verificationTone[dp.verification_status] || 'slate'}>Profile {dp.verification_status || 'pending'}</Badge>
+                <Badge tone={verificationTone[dp.verification_status ?? ''] || 'slate'}>Profile {dp.verification_status || 'pending'}</Badge>
                 <Badge tone={du.status === 'active' ? 'brand' : 'slate'}>Account {du.status || '—'}</Badge>
               </div>
               <dl className="grid gap-4 sm:grid-cols-3">

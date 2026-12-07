@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import * as authService from './authService';
 import apiClient from './apiClient';
 
@@ -7,7 +7,7 @@ vi.mock('./apiClient', () => {
   const mockApiClient = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };
   return {
     default: mockApiClient,
-    extractData: (response) => {
+    extractData: (response: { data?: { success?: boolean; data?: unknown } } | undefined) => {
       if (response && response.data && response.data.success) {
         return response.data.data;
       }
@@ -18,16 +18,19 @@ vi.mock('./apiClient', () => {
 
 // Mock localStorage
 const localStorageMock = (() => {
-  let store = {};
+  let store: Record<string, string> = {};
   return {
-    getItem: (key) => store[key] || null,
-    setItem: (key, value) => store[key] = value.toString(),
-    removeItem: (key) => delete store[key],
+    getItem: (key: string) => store[key] || null,
+    setItem: (key: string, value: string) => store[key] = value.toString(),
+    removeItem: (key: string) => delete store[key],
     clear: () => store = {}
   };
 })();
 
 Object.defineProperty(window, 'localStorage', { value: localStorageMock });
+
+// The mocked client: plain vi.fn()s, so tests can resolve them with partial responses.
+const api = apiClient as unknown as { get: Mock; post: Mock; put: Mock; delete: Mock };
 
 describe('authService', () => {
   beforeEach(() => {
@@ -53,7 +56,7 @@ describe('authService', () => {
       }
     };
 
-    apiClient.post.mockResolvedValue(mockResponse);
+    api.post.mockResolvedValue(mockResponse);
 
     const userData = {
       email: 'test@example.com',
@@ -70,7 +73,7 @@ describe('authService', () => {
   it('should handle register error with message', async () => {
     // apiClient's response interceptor already converts axios errors into
     // plain Error objects with a friendly message before authService sees them.
-    apiClient.post.mockRejectedValue(new Error('User already exists'));
+    api.post.mockRejectedValue(new Error('User already exists'));
 
     const userData = {
       email: 'test@example.com',
@@ -99,7 +102,7 @@ describe('authService', () => {
       }
     };
 
-    apiClient.post.mockResolvedValue(mockResponse);
+    api.post.mockResolvedValue(mockResponse);
 
     const credentials = {
       email: 'test@example.com',
@@ -122,7 +125,7 @@ describe('authService', () => {
   });
 
   it('should handle login error with message', async () => {
-    apiClient.post.mockRejectedValue(new Error('Invalid credentials. Please check your email and password.'));
+    api.post.mockRejectedValue(new Error('Invalid credentials. Please check your email and password.'));
 
     const credentials = {
       email: 'test@example.com',
@@ -133,7 +136,7 @@ describe('authService', () => {
   });
 
   it('should handle network error during login', async () => {
-    apiClient.post.mockRejectedValue(new Error('Network error. Please check your internet connection.'));
+    api.post.mockRejectedValue(new Error('Network error. Please check your internet connection.'));
 
     const credentials = {
       email: 'test@example.com',
@@ -144,7 +147,7 @@ describe('authService', () => {
   });
 
   it('should handle server error during login', async () => {
-    apiClient.post.mockRejectedValue(new Error('Server error. Please try again later.'));
+    api.post.mockRejectedValue(new Error('Server error. Please try again later.'));
 
     const credentials = {
       email: 'test@example.com',
@@ -162,7 +165,7 @@ describe('authService', () => {
       }
     };
 
-    apiClient.post.mockResolvedValue(mockResponse);
+    api.post.mockResolvedValue(mockResponse);
 
     const credentials = {
       email: 'test@example.com',
@@ -197,7 +200,7 @@ describe('authService', () => {
       }
     };
 
-    apiClient.post.mockResolvedValue(mockResponse);
+    api.post.mockResolvedValue(mockResponse);
 
     const result = await authService.logout();
 
@@ -219,7 +222,7 @@ describe('authService', () => {
     localStorage.setItem('id', '1');
     localStorage.setItem('username', 'test@example.com');
 
-    apiClient.post.mockRejectedValue(new Error('Logout failed'));
+    api.post.mockRejectedValue(new Error('Logout failed'));
 
     await expect(authService.logout()).rejects.toThrow('Logout failed');
     // Check that localStorage items are still cleared even when server request fails
@@ -249,7 +252,7 @@ describe('authService', () => {
       }
     };
 
-    apiClient.get.mockResolvedValue(mockResponse);
+    api.get.mockResolvedValue(mockResponse);
 
     const result = await authService.getProfile();
 
@@ -258,7 +261,7 @@ describe('authService', () => {
   });
 
   it('should handle profile error with message', async () => {
-    apiClient.get.mockRejectedValue(new Error('Failed to fetch profile. Please try again later.'));
+    api.get.mockRejectedValue(new Error('Failed to fetch profile. Please try again later.'));
 
     await expect(authService.getProfile()).rejects.toThrow('Failed to fetch profile. Please try again later.');
   });
@@ -287,7 +290,7 @@ describe('authService', () => {
       phone: '1234567890'
     };
 
-    apiClient.put.mockResolvedValue(mockResponse);
+    api.put.mockResolvedValue(mockResponse);
 
     const result = await authService.updateProfile(profileData);
 
@@ -300,7 +303,7 @@ describe('authService', () => {
       full_name: 'Updated User'
     };
 
-    apiClient.put.mockRejectedValue(new Error('Failed to update profile. Please try again later.'));
+    api.put.mockRejectedValue(new Error('Failed to update profile. Please try again later.'));
 
     await expect(authService.updateProfile(profileData)).rejects.toThrow('Failed to update profile. Please try again later.');
   });
@@ -319,7 +322,7 @@ describe('authService', () => {
       newPassword: 'newpassword123'
     };
 
-    apiClient.put.mockResolvedValue(mockResponse);
+    api.put.mockResolvedValue(mockResponse);
 
     const result = await authService.changePassword(passwordData);
 
@@ -333,7 +336,7 @@ describe('authService', () => {
       newPassword: 'newpassword123'
     };
 
-    apiClient.put.mockRejectedValue(new Error('Current password is incorrect'));
+    api.put.mockRejectedValue(new Error('Current password is incorrect'));
 
     await expect(authService.changePassword(passwordData)).rejects.toThrow('Current password is incorrect');
   });

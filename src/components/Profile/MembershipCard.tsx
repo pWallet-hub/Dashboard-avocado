@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import logo from '../../assets/image/LOGO_-_Avocado_Society_of_Rwanda.png';
+import type { MembershipStatus } from '../../services/membershipService';
 
 /**
  * The one Avocado Society of Rwanda card, used everywhere a card is shown:
@@ -13,15 +14,41 @@ import logo from '../../assets/image/LOGO_-_Avocado_Society_of_Rwanda.png';
  * return notice, signature line and a large QR code.
  */
 
-const fmt = (value) => {
+/**
+ * What the card reads. Satisfied by MembershipCard (FarmerCard | AgentCard) and by
+ * PublicCard from membershipService (the public check page has no QR code or farm totals).
+ */
+export interface CardData {
+  kind: 'farmer' | 'agent';
+  status: MembershipStatus;
+  member_code: string;
+  full_name: string;
+  photo: string | null;
+  sector?: string | null;
+  district?: string | null;
+  member_since: string;
+  valid_until?: string | null;
+  qr_code?: string;
+  /** Agents. */
+  role_title?: string;
+  areas?: string[];
+  /** Farmers. */
+  trees?: number;
+  farms?: number;
+  profile_verified?: boolean;
+}
+
+type Theme = (typeof THEME)['farmer'];
+
+const fmt = (value: string | null | undefined) => {
   if (!value) return '—';
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 };
-const year = (value) => (value ? new Date(value).getFullYear() : '—');
-const hasPhoto = (p) => typeof p === 'string' && p.trim() && p !== 'null' && p !== 'undefined';
+const year = (value: string | null | undefined) => (value ? new Date(value).getFullYear() : '—');
+const hasPhoto = (p: string | null | undefined): p is string => typeof p === 'string' && !!p.trim() && p !== 'null' && p !== 'undefined';
 
-const STATUS = {
+const STATUS: Record<MembershipStatus, { label: string; bg: string; fg: string }> = {
   active: { label: 'ACTIVE', bg: '#22c55e', fg: '#fff' },
   expiring: { label: 'RENEW SOON', bg: '#f59e0b', fg: '#1f1300' },
   expired: { label: 'EXPIRED', bg: '#e11d48', fg: '#fff' },
@@ -65,14 +92,14 @@ const CARD_STYLE = `
 const Styles = () => <style>{CARD_STYLE}</style>;
 
 /** Rwanda colours: sky blue, yellow, green. */
-const Flag = ({ className = '' }) => (
+const Flag = ({ className = '' }: { className?: string }) => (
   <div className={`flex ${className}`} aria-hidden="true">
     <i className="block flex-[2]" style={{ background: '#00a1de' }} /><i className="block flex-1" style={{ background: '#fad201' }} /><i className="block flex-1" style={{ background: '#20603d' }} />
   </div>
 );
 
 /** Brand top with curved edge and white swoosh arcs (front), or full colour with arcs (back). */
-function Backdrop({ t, full = false }) {
+function Backdrop({ t, full = false }: { t: Theme; full?: boolean }) {
   const gid = `asr-bg-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   return (
     <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 540 856" preserveAspectRatio="none" aria-hidden="true">
@@ -103,7 +130,7 @@ function Backdrop({ t, full = false }) {
   );
 }
 
-function Seal({ ok = true, label }) {
+function Seal({ ok = true, label }: { ok?: boolean; label: string }) {
   const id = `asr-seal-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const ink = ok ? '#3f2d00' : '#4c0519';
   return (
@@ -124,7 +151,7 @@ function Seal({ ok = true, label }) {
   );
 }
 
-function HexPhoto({ card, t }) {
+function HexPhoto({ card, t }: { card: CardData; t: Theme }) {
   return (
     <div className="hex relative h-[9.6em] w-[10.8em] p-[.34em]" style={{ background: `linear-gradient(135deg,#fff3c4,${GOLD} 45%,#a8811a)` }}>
       <div className="hex h-full w-full overflow-hidden" style={{ background: `linear-gradient(160deg,${t.soft},#fff)` }}>
@@ -143,13 +170,18 @@ function HexPhoto({ card, t }) {
 }
 
 /** Long names get a smaller size so the whole name fits on two lines. */
-const nameSize = (name = '') => (name.length > 30 ? '1.05em' : name.length > 20 ? '1.22em' : '1.42em');
+const nameSize = (name: string = '') => (name.length > 30 ? '1.05em' : name.length > 20 ? '1.22em' : '1.42em');
 
 /**
  * Front of the card. `card` is the object from /api/membership/…
  * `variant="public"` (QR check page): a valid / not-valid seal replaces the QR.
  */
-export function CardFront({ card, variant = 'full' }) {
+export interface CardFrontProps {
+  card: CardData;
+  variant?: 'full' | 'public';
+}
+
+export function CardFront({ card, variant = 'full' }: CardFrontProps) {
   const agent = card.kind === 'agent';
   const isPublic = variant === 'public';
   const t = agent ? THEME.agent : THEME.farmer;
@@ -158,7 +190,7 @@ export function CardFront({ card, variant = 'full' }) {
   const place = [card.sector, card.district].filter(Boolean).join(', ') || '—';
   const area = card.areas?.length ? card.areas.join(', ') : place;
 
-  const rows = agent
+  const rows: [label: string, value: string, mono?: boolean][] = agent
     ? [['Staff No', card.member_code, true], ['Area', area], ['Issued', fmt(card.member_since)], ['Valid', 'While employed']]
     : [
       ['Member No', card.member_code, true],
@@ -230,7 +262,7 @@ export function CardFront({ card, variant = 'full' }) {
 }
 
 /** Back of the card: full brand colour, return notice, signature, QR. */
-export function CardBack({ card }) {
+export function CardBack({ card }: { card: CardData }) {
   const agent = card.kind === 'agent';
   const t = agent ? THEME.agent : THEME.farmer;
   return (
@@ -279,7 +311,12 @@ export function CardBack({ card }) {
  * copy is placed directly under <body> and everything else is removed from the
  * print layout, so the printout is exactly one side per page at real size.
  */
-export default function MembershipCard({ card, showBack = true }) {
+export interface MembershipCardProps {
+  card?: CardData | null;
+  showBack?: boolean;
+}
+
+export default function MembershipCard({ card, showBack = true }: MembershipCardProps) {
   if (!card) return null;
   return (
     <>

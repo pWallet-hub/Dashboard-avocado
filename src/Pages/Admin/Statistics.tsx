@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
 import { BarChart2, Users, Package, ShoppingBag, ClipboardList, RefreshCw } from 'lucide-react';
 import {
   getDashboardStatistics, getUserAnalytics, getMonthlyOrderTrends, getRegionalAnalytics, getAgentAnalytics, getFarmerAnalytics,
+  type AgentPerformance, type DashboardStatistics, type FarmerAnalytics, type MonthlyOrderTrends, type RegionalAnalytics, type UserAnalytics,
 } from '../../services/analyticsService';
+import type { ApiError } from '../../services/apiClient';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, EmptyState, ErrorState, Spinner, Table, Td,
 } from '../../components/Ui/kit';
@@ -11,28 +13,47 @@ import {
 const BRAND = '#15803d';
 const SECOND = '#60a5fa';
 const AXIS = { fontSize: 12, fill: '#64748b' };
-const label = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
-const rwf = (n) => `${Math.round(Number(n) || 0).toLocaleString()} RWF`;
-const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+const label = (s: string | null | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
+const rwf = (n: unknown) => `${Math.round(Number(n) || 0).toLocaleString()} RWF`;
+const daysAgo = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
 
-const ChartBox = ({ children, height = 260 }) => (
+const ChartBox = ({ children, height = 260 }: { children: ReactElement; height?: number }) => (
   <div style={{ height }} className="w-full">
     <ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer>
   </div>
 );
 
-const Section = ({ result, empty, children }) => {
+/** One request's outcome: its data, or the error message. */
+type Settled<T> = { data: T; error?: undefined } | { data?: undefined; error: string };
+
+interface SectionProps {
+  result?: Settled<unknown>;
+  empty: string | null;
+  children: ReactNode;
+}
+
+const Section = ({ result, empty, children }: SectionProps) => {
   if (!result) return <Spinner />;
   if (result.error) return <ErrorState message={result.error} />;
   if (empty) return <EmptyState icon={BarChart2} title={empty} />;
-  return children;
+  return <>{children}</>;
 };
 
 /** Settle one request into { data } or { error } so one failing chart doesn't blank the page. */
-const settle = (p) => p.then((data) => ({ data })).catch((e) => ({ error: e?.response?.data?.message || e?.message || 'Failed to load' }));
+const settle = <T,>(p: Promise<T>): Promise<Settled<T>> =>
+  p.then((data): Settled<T> => ({ data })).catch((e: ApiError | undefined): Settled<T> => ({ error: e?.response?.data?.message || e?.message || 'Failed to load' }));
+
+interface Results {
+  dashboard: Settled<DashboardStatistics>;
+  users: Settled<UserAnalytics>;
+  orders: Settled<MonthlyOrderTrends>;
+  regional: Settled<RegionalAnalytics>;
+  agents: Settled<AgentPerformance[]>;
+  farmers: Settled<FarmerAnalytics>;
+}
 
 export default function Statistics() {
-  const [res, setRes] = useState({});
+  const [res, setRes] = useState<Partial<Results>>({});
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -86,7 +107,7 @@ export default function Statistics() {
             <ChartBox>
               <BarChart data={regTrend} margin={{ top: 5, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="date" tick={AXIS} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} tickFormatter={(v) => v.slice(5)} />
+                <XAxis dataKey="date" tick={AXIS} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} tickFormatter={(v: string) => v.slice(5)} />
                 <YAxis allowDecimals={false} tick={AXIS} tickLine={false} axisLine={false} />
                 <Tooltip cursor={{ fill: '#f1f5f9' }} />
                 <Bar dataKey="registrations" name="Registrations" fill={BRAND} radius={[4, 4, 0, 0]} maxBarSize={40} />
@@ -114,7 +135,7 @@ export default function Statistics() {
             <ChartBox>
               <BarChart data={regions} margin={{ top: 5, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="province" tick={AXIS} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} tickFormatter={(v) => v.replace(' Province', '')} />
+                <XAxis dataKey="province" tick={AXIS} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} tickFormatter={(v: string) => v.replace(' Province', '')} />
                 <YAxis allowDecimals={false} tick={AXIS} tickLine={false} axisLine={false} />
                 <Tooltip cursor={{ fill: '#f1f5f9' }} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
@@ -144,7 +165,7 @@ export default function Statistics() {
           <Section result={res.farmers} empty={verification.length ? null : 'No grower profiles yet'}>
             <ul className="space-y-3">
               {verification.map(([s, n]) => {
-                const total = res.farmers.data.total_farmers || 1;
+                const total = res.farmers?.data?.total_farmers || 1;
                 return (
                   <li key={s}>
                     <div className="mb-1 flex justify-between text-sm"><span className="text-slate-700">{label(s)}</span><span className="font-medium text-slate-900">{n}</span></div>

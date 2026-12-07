@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { FileText, Plus, RefreshCw, Download, Eye, Pencil, Search, Clock, Play, CheckCircle2, ClipboardList, Paperclip } from 'lucide-react';
 import {
   listReportsPage, getReportStatistics, getReport, createReport, updateReport, uploadReportAttachments, downloadReportAttachment, exportReports,
+  type Report as ReportRecord, type ReportCreate, type ReportLocation, type ReportPriority, type ReportStatistics,
+  type ReportStatus, type ReportType, type ReportUpdate,
 } from '../../services/reportsService';
-import { listFarmers } from '../../services/usersService';
+import { listFarmers, type FarmerUser } from '../../services/usersService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
-  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,
+  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type TabItem, type Tone,
 } from '../../components/Ui/kit';
 
 // Attachment limits mirror the API (reports.ts attachmentUpload): 5 files per upload, 5 MB each, 20 per report
@@ -15,13 +18,13 @@ const ATTACHMENT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_ATTACHMENTS = 20;
 // Stored keys look like "private/reports/<id>/<ts>-<rand>-<original name>"
-const attachmentName = (key) => key.split('/').pop().replace(/^\d+-[0-9a-f]+-/, '');
+const attachmentName = (key: string) => (key.split('/').pop() as string).replace(/^\d+-[0-9a-f]+-/, '');
 
-const REPORT_TYPES = ['inspection', 'audit', 'assessment', 'survey', 'other'];
-const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
-const STATUS_TONE = { pending: 'amber', in_progress: 'blue', completed: 'brand', cancelled: 'rose' };
-const PRIORITY_TONE = { low: 'slate', medium: 'blue', high: 'amber', urgent: 'rose' };
-const STATUS_TABS = [
+const REPORT_TYPES: ReportType[] = ['inspection', 'audit', 'assessment', 'survey', 'other'];
+const PRIORITIES: ReportPriority[] = ['low', 'medium', 'high', 'urgent'];
+const STATUS_TONE: Record<ReportStatus, Tone> = { pending: 'amber', in_progress: 'blue', completed: 'brand', cancelled: 'rose' };
+const PRIORITY_TONE: Record<ReportPriority, Tone> = { low: 'slate', medium: 'blue', high: 'amber', urgent: 'rose' };
+const STATUS_TABS: TabItem<ReportStatus | ''>[] = [
   { id: '', label: 'All' },
   { id: 'pending', label: 'Pending' },
   { id: 'in_progress', label: 'In progress' },
@@ -29,17 +32,36 @@ const STATUS_TABS = [
   { id: 'cancelled', label: 'Cancelled' },
 ];
 
-const label = (s) => (s ? s.split('_').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') : '—');
-const fmtDate = (v) => {
+const label = (s: string | null | undefined) => (s ? s.split('_').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') : '—');
+const fmtDate = (v: string | null | undefined) => {
   if (!v) return '—';
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 };
 // The API stores location as JSON: older rows hold a plain string, newer ones may hold {address, lat, lng}
-const locationText = (loc) => (typeof loc === 'string' ? loc : loc?.address || '—');
+const locationText = (loc: ReportLocation | null | undefined) => (typeof loc === 'string' ? loc : loc?.address || '—');
 const today = () => new Date().toISOString().slice(0, 10);
 
-const emptyForm = () => ({
+interface ReportForm {
+  id?: string;
+  title: string;
+  description: string;
+  report_type: ReportType;
+  priority: ReportPriority;
+  status: ReportStatus;
+  farmer_id: string;
+  scheduled_date: string;
+  location: string;
+  findings: string;
+  recommendations: string;
+  notes: string;
+  wasCompleted?: boolean;
+}
+
+/** Form fields edited through a plain input, select or textarea. */
+type TextField = Exclude<keyof ReportForm, 'id' | 'wasCompleted'>;
+
+const emptyForm = (): ReportForm => ({
   title: '', description: '', report_type: 'inspection', priority: 'medium', status: 'pending',
   farmer_id: '', scheduled_date: today(), location: '', findings: '', recommendations: '', notes: '',
 });
@@ -48,22 +70,22 @@ export default function Report() {
   const toast = useToast();
   const myId = localStorage.getItem('id');
 
-  const [reports, setReports] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [reports, setReports] = useState<ReportRecord[]>([]);
+  const [pagination, setPagination] = useState<{ page?: number; totalPages?: number; total?: number }>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState<ReportStatus | ''>('');
   const [type, setType] = useState('');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [stats, setStats] = useState(null);
-  const [farmers, setFarmers] = useState([]);
+  const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<ReportStatistics | null>(null);
+  const [farmers, setFarmers] = useState<FarmerUser[]>([]);
 
-  const [form, setForm] = useState(null); // { id?, ...values }
-  const [viewing, setViewing] = useState(null);
-  const [files, setFiles] = useState([]);
+  const [form, setForm] = useState<ReportForm | null>(null);
+  const [viewing, setViewing] = useState<ReportRecord | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
-  const [rowBusy, setRowBusy] = useState(null);
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
   const load = useCallback(async () => {
@@ -74,7 +96,7 @@ export default function Report() {
       setReports(res.data);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
     } finally {
       setLoading(false);
     }
@@ -97,7 +119,7 @@ export default function Report() {
   }, []);
 
   const refresh = () => Promise.all([load(), loadStats()]);
-  const farmerName = useCallback((id) => farmers.find((f) => f.id === id)?.full_name, [farmers]);
+  const farmerName = useCallback((id: string | null) => farmers.find((f) => f.id === id)?.full_name, [farmers]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -105,7 +127,7 @@ export default function Report() {
     return reports.filter((r) => [r.title, r.description, locationText(r.location), farmerName(r.farmer_id)].some((x) => (x || '').toLowerCase().includes(term)));
   }, [reports, search, farmerName]);
 
-  const openEdit = (r) => setForm({
+  const openEdit = (r: ReportRecord) => setForm({
     id: r.id,
     title: r.title || '',
     description: r.description || '',
@@ -121,14 +143,15 @@ export default function Report() {
     wasCompleted: r.status === 'completed',
   });
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const v = form;
+    if (!v) return;
     if (!v.title.trim()) return toast.error('Title is required');
     if (!v.description.trim()) return toast.error('Description is required');
     if (!v.location.trim()) return toast.error('Location is required');
     if (!v.scheduled_date) return toast.error('Date is required');
-    const payload = {
+    const payload: ReportCreate & Pick<ReportUpdate, 'status' | 'completed_date'> = {
       title: v.title.trim(),
       description: v.description.trim(),
       report_type: v.report_type,
@@ -155,25 +178,26 @@ export default function Report() {
       setForm(null);
       refresh();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const view = async (r) => {
+  const view = async (r: ReportRecord) => {
     setRowBusy(r.id);
     try {
       setViewing(await getReport(r.id));
       setFiles([]);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setRowBusy(null);
     }
   };
 
   const uploadFiles = async () => {
+    if (!viewing) return;
     if (files.length === 0) return toast.error('Choose at least one file');
     if (files.length > 5) return toast.error('Upload at most 5 files at a time');
     if ((viewing.attachments?.length || 0) + files.length > MAX_ATTACHMENTS) return toast.error(`A report can have at most ${MAX_ATTACHMENTS} attachments`);
@@ -186,26 +210,27 @@ export default function Report() {
       setViewing(await getReport(viewing.id));
       setFiles([]);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const doExport = async (format) => {
+  const doExport = async (format: 'csv' | 'json') => {
     setExporting(true);
     try {
       // agent_id keeps the export scoped to the signed-in agent's own reports
-      await exportReports({ format, status, report_type: type, agent_id: myId });
+      await exportReports({ format, status, report_type: type, agent_id: myId ?? undefined });
       toast.success(`Exported as ${format.toUpperCase()}`);
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setExporting(false);
     }
   };
 
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const set = (k: TextField) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+    form && setForm({ ...form, [k]: e.target.value });
 
   return (
     <Page>
@@ -360,7 +385,7 @@ export default function Report() {
               <Badge tone={PRIORITY_TONE[viewing.priority]}>{label(viewing.priority)} priority</Badge>
             </div>
             <dl className="space-y-3">
-              {[
+              {([
                 ['Location', locationText(viewing.location)],
                 ['Farmer', viewing.farmer_id ? farmerName(viewing.farmer_id) || viewing.farmer_id : '—'],
                 ['Completed', fmtDate(viewing.completed_date)],
@@ -368,7 +393,7 @@ export default function Report() {
                 ['Findings', viewing.findings || '—'],
                 ['Recommendations', viewing.recommendations || '—'],
                 ['Notes', viewing.notes || '—'],
-              ].map(([k, val]) => (
+              ] as [string, ReactNode][]).map(([k, val]) => (
                 <div key={k}>
                   <dt className="font-medium text-slate-500">{k}</dt>
                   <dd className="mt-0.5 whitespace-pre-wrap text-slate-900">{val}</dd>
@@ -382,7 +407,7 @@ export default function Report() {
                   {viewing.attachments.map((a, i) => (
                     <li key={a} className="flex items-center justify-between gap-2 text-slate-700">
                       <span className="flex min-w-0 items-center gap-2"><Paperclip className="h-4 w-4 shrink-0 text-slate-400" /><span className="truncate">{attachmentName(a)}</span></span>
-                      <Button size="sm" variant="ghost" icon={Download} aria-label={`Download ${attachmentName(a)}`} onClick={() => downloadReportAttachment(viewing.id, i, attachmentName(a)).catch((err) => toast.error(err.message))}>
+                      <Button size="sm" variant="ghost" icon={Download} aria-label={`Download ${attachmentName(a)}`} onClick={() => downloadReportAttachment(viewing.id, i, attachmentName(a)).catch((err: unknown) => toast.error((err as ApiError).message))}>
                         Download
                       </Button>
                     </li>

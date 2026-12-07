@@ -8,17 +8,28 @@
  *     <Card title="Table"> … </Card>
  *   </Page>
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ButtonHTMLAttributes, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Loader2, X, AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
 
-const cx = (...c) => c.filter(Boolean).join(' ');
+/** Any icon component (lucide-react icons fit). */
+export type IconType = ComponentType<{ className?: string }>;
+export type Tone = 'brand' | 'blue' | 'amber' | 'rose' | 'slate';
 
-export const Page = ({ children, className }) => (
+const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
+
+export const Page = ({ children, className }: { children: ReactNode; className?: string }) => (
   <div className={cx('mx-auto w-full max-w-7xl space-y-6', className)}>{children}</div>
 );
 
-export const PageHeader = ({ icon: Icon, title, subtitle, actions }) => (
+interface PageHeaderProps {
+  icon?: IconType;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+}
+
+export const PageHeader = ({ icon: Icon, title, subtitle, actions }: PageHeaderProps) => (
   <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
     <div className="flex items-start gap-3">
       {Icon && (
@@ -35,7 +46,16 @@ export const PageHeader = ({ icon: Icon, title, subtitle, actions }) => (
   </div>
 );
 
-export const Card = ({ title, subtitle, actions, children, className, padded = true }) => (
+interface CardProps {
+  title?: ReactNode;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+  className?: string;
+  padded?: boolean;
+}
+
+export const Card = ({ title, subtitle, actions, children, className, padded = true }: CardProps) => (
   <section className={cx('rounded-2xl border border-slate-200 bg-white shadow-sm', className)}>
     {(title || actions) && (
       <header className="flex flex-col gap-2 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
@@ -50,12 +70,20 @@ export const Card = ({ title, subtitle, actions, children, className, padded = t
   </section>
 );
 
-export const StatGrid = ({ children, cols = 4 }) => (
+export const StatGrid = ({ children, cols = 4 }: { children: ReactNode; cols?: 3 | 4 }) => (
   <div className={cx('grid grid-cols-1 gap-4 sm:grid-cols-2', cols === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4')}>{children}</div>
 );
 
-export const StatCard = ({ label, value, hint, icon: Icon, tone = 'brand' }) => {
-  const tones = {
+interface StatCardProps {
+  label: ReactNode;
+  value: ReactNode;
+  hint?: ReactNode;
+  icon?: IconType;
+  tone?: Tone;
+}
+
+export const StatCard = ({ label, value, hint, icon: Icon, tone = 'brand' }: StatCardProps) => {
+  const tones: Record<Tone, string> = {
     brand: 'bg-brand-50 text-brand-700',
     blue: 'bg-blue-50 text-blue-700',
     amber: 'bg-amber-50 text-amber-700',
@@ -80,8 +108,14 @@ export const StatCard = ({ label, value, hint, icon: Icon, tone = 'brand' }) => 
   );
 };
 
-export const Badge = ({ children, tone = 'slate', className }) => {
-  const tones = {
+interface BadgeProps {
+  children: ReactNode;
+  tone?: Tone;
+  className?: string;
+}
+
+export const Badge = ({ children, tone = 'slate', className }: BadgeProps) => {
+  const tones: Record<Tone, string> = {
     slate: 'bg-slate-100 text-slate-700 ring-slate-200',
     brand: 'bg-brand-50 text-brand-700 ring-brand-200',
     blue: 'bg-blue-50 text-blue-700 ring-blue-200',
@@ -95,7 +129,16 @@ export const Badge = ({ children, tone = 'slate', className }) => {
   );
 };
 
-export const Button = ({ variant = 'primary', size = 'md', icon: Icon, loading, children, className, ...props }) => {
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: 'sm' | 'md';
+  icon?: IconType;
+  loading?: boolean;
+}
+
+export const Button = ({ variant = 'primary', size = 'md', icon: Icon, loading, children, className, ...props }: ButtonProps) => {
   const variants = {
     primary: 'bg-brand-600 text-white hover:bg-brand-700 focus-visible:ring-brand-500',
     secondary: 'bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 focus-visible:ring-brand-500',
@@ -124,7 +167,15 @@ export const Button = ({ variant = 'primary', size = 'md', icon: Icon, loading, 
 export const inputClass =
   'block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30';
 
-export const Field = ({ label, hint, required, children, className }) => (
+interface FieldProps {
+  label: ReactNode;
+  hint?: ReactNode;
+  required?: boolean;
+  children: ReactNode;
+  className?: string;
+}
+
+export const Field = ({ label, hint, required, children, className }: FieldProps) => (
   <label className={cx('block text-sm', className)}>
     <span className="mb-1 block font-medium text-slate-700">
       {label} {required && <span className="text-rose-600">*</span>}
@@ -134,7 +185,14 @@ export const Field = ({ label, hint, required, children, className }) => (
   </label>
 );
 
-export const EmptyState = ({ icon: Icon, title, description, action }) => (
+interface EmptyStateProps {
+  icon?: IconType;
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+}
+
+export const EmptyState = ({ icon: Icon, title, description, action }: EmptyStateProps) => (
   <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
     {Icon && (
       <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500">
@@ -147,14 +205,14 @@ export const EmptyState = ({ icon: Icon, title, description, action }) => (
   </div>
 );
 
-export const Spinner = ({ label = 'Loading…' }) => (
+export const Spinner = ({ label = 'Loading…' }: { label?: ReactNode }) => (
   <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
     <Loader2 className="h-5 w-5 animate-spin" /> {label}
   </div>
 );
 
 /** Simple responsive table wrapper with consistent header styling. */
-export const Table = ({ head, children }) => (
+export const Table = ({ head, children }: { head: ReactNode[]; children: ReactNode }) => (
   <div className="overflow-x-auto">
     <table className="min-w-full divide-y divide-slate-200 text-sm">
       <thead className="bg-slate-50">
@@ -171,18 +229,28 @@ export const Table = ({ head, children }) => (
   </div>
 );
 
-export const Td = ({ children, className }) => <td className={cx('whitespace-nowrap px-4 py-3 text-slate-700', className)}>{children}</td>;
+export const Td = ({ children, className }: { children?: ReactNode; className?: string }) => <td className={cx('whitespace-nowrap px-4 py-3 text-slate-700', className)}>{children}</td>;
 
 /**
  * Modal dialog (portal to <body>, above Leaflet maps). Closes on Esc and
  * backdrop click; bottom sheet on phones.
  *   <Dialog open title="Edit user" onClose={…} footer={<Button>Save</Button>} size="lg">…</Dialog>
  */
-export const Dialog = ({ open = true, title, subtitle, onClose, children, footer, size = 'md' }) => {
-  const panelRef = useRef(null);
+interface DialogProps {
+  open?: boolean;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  onClose?: () => void;
+  children?: ReactNode;
+  footer?: ReactNode;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+}
+
+export const Dialog = ({ open = true, title, subtitle, onClose, children, footer, size = 'md' }: DialogProps) => {
+  const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e) => e.key === 'Escape' && onClose?.();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose?.();
     window.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -193,7 +261,7 @@ export const Dialog = ({ open = true, title, subtitle, onClose, children, footer
     };
   }, [open, onClose]);
   if (!open) return null;
-  const sizes = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 'sm:max-w-4xl' };
+  const sizes: Record<NonNullable<DialogProps['size']>, string> = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 'sm:max-w-4xl' };
   return createPortal(
     <div
       className="fixed inset-0 z-[1100] flex items-end justify-center bg-slate-900/50 backdrop-blur-sm sm:items-center sm:p-4"
@@ -225,7 +293,14 @@ export const Dialog = ({ open = true, title, subtitle, onClose, children, footer
 };
 
 /** Previous/next pager. page is 1-based. */
-export const Pagination = ({ page, totalPages, total, onChange }) => (
+interface PaginationProps {
+  page: number;
+  totalPages?: number;
+  total?: number;
+  onChange: (page: number) => void;
+}
+
+export const Pagination = ({ page, totalPages, total, onChange }: PaginationProps) => (
   <div className="flex flex-col items-center justify-between gap-2 border-t border-slate-100 px-4 py-3 text-sm sm:flex-row">
     <span className="text-slate-500">{total !== undefined ? `${Number(total).toLocaleString()} results · ` : ''}Page {page} of {Math.max(1, totalPages || 1)}</span>
     <div className="flex gap-2">
@@ -238,7 +313,20 @@ export const Pagination = ({ page, totalPages, total, onChange }) => (
 );
 
 /** Segmented tabs. tabs: [{ id, label, icon? , count? }] */
-export const Tabs = ({ tabs, value, onChange }) => (
+export interface TabItem<T extends string = string> {
+  id: T;
+  label: ReactNode;
+  icon?: IconType;
+  count?: number;
+}
+
+interface TabsProps<T extends string> {
+  tabs: TabItem<T>[];
+  value: T;
+  onChange: (id: T) => void;
+}
+
+export const Tabs = <T extends string>({ tabs, value, onChange }: TabsProps<T>) => (
   <nav className="inline-flex max-w-full overflow-x-auto rounded-xl bg-slate-100 p-1" role="tablist">
     {tabs.map((t) => (
       <button
@@ -260,7 +348,13 @@ export const Tabs = ({ tabs, value, onChange }) => (
 );
 
 /** Inline error with optional retry. */
-export const ErrorState = ({ title = 'Something went wrong', message, onRetry }) => (
+interface ErrorStateProps {
+  title?: ReactNode;
+  message?: ReactNode;
+  onRetry?: () => void;
+}
+
+export const ErrorState = ({ title = 'Something went wrong', message, onRetry }: ErrorStateProps) => (
   <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
     <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-600">
       <AlertTriangle className="h-6 w-6" />

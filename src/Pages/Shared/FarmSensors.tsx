@@ -7,26 +7,40 @@ import {
 import { listMyFarms, listFarms } from '../../services/farmsService';
 import {
   getFarmOverview, FRESHNESS, freshnessOf, ago, formatMetric, metricLabel, metricOrder, METRICS,
+  type Device, type FarmOverview, type Freshness, type Gateway, type GatewayConnection,
 } from '../../services/iotService';
+import type { ApiError } from '../../services/apiClient';
 import {
   Page, PageHeader, Card, Badge, Button, StatCard, EmptyState, Spinner, ErrorState, Dialog, inputClass,
+  type IconType, type Tone,
 } from '../../components/Ui/kit';
 import DeviceHistory from './iot/DeviceHistory';
 import { formatDate } from '../Farmer/farmerShared';
 
 /** inputClass is full width; swap in a fixed width for inline filters. */
 // Literal class names so Tailwind generates them.
-const WIDTHS = { 'w-48': 'w-full sm:w-48', 'w-56': 'w-full sm:w-56', 'w-64': 'w-full sm:w-64', 'w-auto': 'w-auto' };
-const sized = (w) => inputClass.replace('w-full', WIDTHS[w]);
+const WIDTHS = { 'w-56': 'w-full sm:w-56', 'w-64': 'w-full sm:w-64' };
+const sized = (w: keyof typeof WIDTHS) => inputClass.replace('w-full', WIDTHS[w]);
+
+export type Role = 'admin' | 'agent' | 'farmer';
+
+/** The farm fields this page reads from the farms API. */
+interface FarmOption {
+  id: string;
+  farmName?: string;
+  farm_name?: string;
+  farmerName?: string;
+  archived_at?: string | null;
+}
 
 const REFRESH_MS = 60_000;
 
-const FRESHNESS_ICON = { FRESH: CheckCircle2, DELAYED: Clock, STALE: Clock, OFFLINE: WifiOff, NO_DATA: CircleDashed };
+const FRESHNESS_ICON: Record<Freshness, IconType> = { FRESH: CheckCircle2, DELAYED: Clock, STALE: Clock, OFFLINE: WifiOff, NO_DATA: CircleDashed };
 
 /** Freshness is never colour alone: icon + label + tone. */
-export function FreshnessBadge({ freshness }) {
-  const f = FRESHNESS[freshness] || FRESHNESS.NO_DATA;
-  const Icon = FRESHNESS_ICON[freshness] || CircleDashed;
+export function FreshnessBadge({ freshness }: { freshness: Freshness }) {
+  const f = FRESHNESS[freshness];
+  const Icon = FRESHNESS_ICON[freshness];
   return (
     <span title={f.help}>
       <Badge tone={f.tone} className="gap-1">
@@ -36,15 +50,15 @@ export function FreshnessBadge({ freshness }) {
   );
 }
 
-const GATEWAY = {
+const GATEWAY: Record<GatewayConnection, { tone: Tone; label: string; icon: IconType }> = {
   ONLINE: { tone: 'brand', label: 'Online', icon: Wifi },
   OFFLINE: { tone: 'rose', label: 'Offline', icon: WifiOff },
   NO_DATA: { tone: 'slate', label: 'Not connected yet', icon: CircleDashed },
 };
 
-function GatewayRow({ g }) {
+function GatewayRow({ g }: { g: Gateway }) {
   const s = GATEWAY[g.state?.status || 'NO_DATA'];
-  const health = g.state?.health || {};
+  const queued = g.state?.health?.queue_depth ?? 0;
   return (
     <li className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-start gap-3">
@@ -54,7 +68,7 @@ function GatewayRow({ g }) {
           <p className="text-xs text-slate-500">
             {g.serial}
             {g.state?.last_batch_at && <> · last upload {ago(g.state.last_batch_at)}</>}
-            {health.queue_depth > 0 && <> · {health.queue_depth} readings waiting to upload</>}
+            {queued > 0 && <> · {queued} readings waiting to upload</>}
           </p>
         </div>
       </div>
@@ -66,11 +80,13 @@ function GatewayRow({ g }) {
   );
 }
 
-function DeviceCard({ d, onOpen }) {
+function DeviceCard({ d, onOpen }: { d: Device; onOpen: (d: Device) => void }) {
   const freshness = freshnessOf(d);
   const current = freshness === 'FRESH' || freshness === 'DELAYED';
   const env = (d.latest || []).filter((r) => !METRICS[r.metric]?.health).sort((a, b) => metricOrder(a.metric) - metricOrder(b.metric));
-  const battery = d.state?.battery_mv;
+  const state = d.state;
+  const battery = state?.battery_mv;
+  const low = state?.battery_state === 'LOW';
   return (
     <button type="button" onClick={() => onOpen(d)}
       className="flex w-full flex-col rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-brand-300 hover:shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
@@ -103,19 +119,19 @@ function DeviceCard({ d, onOpen }) {
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 pt-3 text-xs text-slate-500">
         <span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" /> {d.state?.last_observed_at ? ago(d.state.last_observed_at) : 'never'}</span>
         {battery && (
-          <span className={`inline-flex items-center gap-1 ${d.state.battery_state === 'LOW' ? 'font-medium text-rose-700' : ''}`}>
-            {d.state.battery_state === 'LOW' ? <BatteryLow className="h-3.5 w-3.5" /> : <Battery className="h-3.5 w-3.5" />}
-            {formatMetric('battery_mv', battery)}{d.state.battery_state === 'LOW' ? ' · low' : ''}
+          <span className={`inline-flex items-center gap-1 ${low ? 'font-medium text-rose-700' : ''}`}>
+            {low ? <BatteryLow className="h-3.5 w-3.5" /> : <Battery className="h-3.5 w-3.5" />}
+            {formatMetric('battery_mv', battery)}{low ? ' · low' : ''}
           </span>
         )}
-        {d.state?.rssi_dbm && <span className="inline-flex items-center gap-1"><Signal className="h-3.5 w-3.5" /> {formatMetric('rssi_dbm', d.state.rssi_dbm)}</span>}
+        {state?.rssi_dbm && <span className="inline-flex items-center gap-1"><Signal className="h-3.5 w-3.5" /> {formatMetric('rssi_dbm', state.rssi_dbm)}</span>}
         {d.status === 'commissioning' && <Badge tone="blue">Being installed</Badge>}
       </div>
     </button>
   );
 }
 
-function DeviceDialog({ device, onClose }) {
+function DeviceDialog({ device, onClose }: { device: Device; onClose: () => void }) {
   const freshness = freshnessOf(device);
   return (
     <Dialog open title={device.name} subtitle={`${device.serial}${device.zone_label ? ` · ${device.zone_label}` : ''}`} onClose={onClose} size="xl">
@@ -136,22 +152,28 @@ function DeviceDialog({ device, onClose }) {
   );
 }
 
-function FarmPicker({ role, farmId, onChange }) {
-  const [farms, setFarms] = useState(null);
+interface FarmPickerProps {
+  role: Role;
+  farmId: string | null;
+  onChange: (id: string) => void;
+}
+
+function FarmPicker({ role, farmId, onChange }: FarmPickerProps) {
+  const [farms, setFarms] = useState<FarmOption[] | null>(null);
   const [search, setSearch] = useState('');
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    const load = role === 'farmer'
+    const load: Promise<FarmOption[]> = role === 'farmer'
       ? listMyFarms()
-      : listFarms({ limit: 50, search: search || undefined }).then((r) => r.data);
+      : listFarms({ limit: 50, search: search || undefined }).then((r: { data: FarmOption[] }) => r.data);
     const timer = setTimeout(() => {
       load.then((list) => {
         if (cancelled) return;
         setFarms(list.filter((f) => !f.archived_at));
         setError(null);
-      }).catch((e) => !cancelled && setError(e));
+      }).catch((e: Error) => { if (!cancelled) setError(e); });
     }, role === 'farmer' ? 0 : 300);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [role, search]);
@@ -179,12 +201,18 @@ function FarmPicker({ role, farmId, onChange }) {
 }
 
 /** Farm sensors: live state of a farm's gateways and devices, with history per device. */
-export default function FarmSensors({ role = 'farmer' }) {
+interface LoadState {
+  loading: boolean;
+  error: ApiError | null;
+  data: FarmOverview | null;
+}
+
+export default function FarmSensors({ role = 'farmer' }: { role?: Role }) {
   const [params, setParams] = useSearchParams();
   const farmId = params.get('farm');
-  const setFarmId = useCallback((id) => setParams((p) => { const n = new URLSearchParams(p); n.set('farm', id); return n; }, { replace: true }), [setParams]);
-  const [state, setState] = useState({ loading: false, error: null, data: null });
-  const [open, setOpen] = useState(null);
+  const setFarmId = useCallback((id: string) => setParams((p) => { const n = new URLSearchParams(p); n.set('farm', id); return n; }, { replace: true }), [setParams]);
+  const [state, setState] = useState<LoadState>({ loading: false, error: null, data: null });
+  const [open, setOpen] = useState<Device | null>(null);
 
   const load = useCallback(async (quiet = false) => {
     if (!farmId) return;
@@ -193,7 +221,7 @@ export default function FarmSensors({ role = 'farmer' }) {
       const data = await getFarmOverview(farmId);
       setState({ loading: false, error: null, data });
     } catch (error) {
-      setState((s) => ({ loading: false, error: quiet && s.data ? null : error, data: quiet ? s.data : null }));
+      setState((s) => ({ loading: false, error: quiet && s.data ? null : (error as ApiError), data: quiet ? s.data : null }));
     }
   }, [farmId]);
 
@@ -207,7 +235,7 @@ export default function FarmSensors({ role = 'farmer' }) {
   const data = state.data;
   const attention = data ? data.summary.delayed + data.summary.stale + data.summary.offline : 0;
   const devices = useMemo(() => {
-    const rank = { OFFLINE: 0, STALE: 1, DELAYED: 2, NO_DATA: 3, FRESH: 4 };
+    const rank: Record<Freshness, number> = { OFFLINE: 0, STALE: 1, DELAYED: 2, NO_DATA: 3, FRESH: 4 };
     return [...(data?.devices || [])].sort((a, b) => rank[freshnessOf(a)] - rank[freshnessOf(b)] || a.name.localeCompare(b.name));
   }, [data]);
 

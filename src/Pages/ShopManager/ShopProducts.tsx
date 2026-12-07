@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { ShoppingBag, Plus, Search, Pencil, Trash2, Eye, ImagePlus, X, RefreshCw, ImageOff } from 'lucide-react';
-import { addToShopInventory, updateShopInventory, deleteInventoryItem } from '../../services/marketStorageService';
-import { uploadMultiple } from '../../services/uploadService';
+import { addToShopInventory, updateShopInventory, deleteInventoryItem, type InventoryItemInput } from '../../services/marketStorageService';
+import { uploadMultiple, type UploadedFile } from '../../services/uploadService';
+import type { Product } from '../../services/productsService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
@@ -15,12 +16,35 @@ import {
 
 const PAGE_SIZE = 12;
 const MAX_IMAGES = 5;
-const emptyForm = () => ({
+interface ProductForm {
+  name: string;
+  category: string;
+  unit: string;
+  price: string;
+  cost: string;
+  quantity: string;
+  min_stock: string;
+  brand: string;
+  variety: string;
+  description: string;
+  expiry_date: string;
+  images: string[];
+}
+
+interface ProductFilters {
+  search: string;
+  category: string;
+  status: string;
+}
+
+type InputEvent = ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>;
+
+const emptyForm = (): ProductForm => ({
   name: '', category: 'seeds', unit: 'piece', price: '', cost: '', quantity: '0', min_stock: '10',
   brand: '', variety: '', description: '', expiry_date: '', images: [],
 });
 
-const Thumb = ({ product, size = 'h-10 w-10' }) => {
+const Thumb = ({ product, size = 'h-10 w-10' }: { product: Product; size?: string }) => {
   const src = productImage(product);
   const [broken, setBroken] = useState(false);
   if (!src || broken)
@@ -34,14 +58,14 @@ const ShopProducts = () => {
   const shopState = useMyShop();
   const { shop } = shopState;
 
-  const [products, setProducts] = useState([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [filters, setFilters] = useState({ search: '', category: '', status: 'active' });
+  const [error, setError] = useState<string | null>(null);
+  const [filters, setFilters] = useState<ProductFilters>({ search: '', category: '', status: 'active' });
   const [page, setPage] = useState(1);
-  const [editing, setEditing] = useState(null); // null | 'new' | product
-  const [viewing, setViewing] = useState(null);
-  const [form, setForm] = useState(emptyForm);
+  const [editing, setEditing] = useState<'new' | Product | null>(null);
+  const [viewing, setViewing] = useState<Product | null>(null);
+  const [form, setForm] = useState<ProductForm>(emptyForm);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
 
@@ -82,7 +106,7 @@ const ShopProducts = () => {
   };
 
   const openNew = () => { setForm(emptyForm()); setEditing('new'); };
-  const openEdit = (p) => {
+  const openEdit = (p: Product) => {
     setForm({
       name: p.name || '', category: normCategory(p.category) || 'seeds', unit: p.unit || 'piece',
       price: String(p.price ?? ''), cost: p.cost != null ? String(p.cost) : '', quantity: String(p.quantity ?? 0),
@@ -92,9 +116,9 @@ const ShopProducts = () => {
     setEditing(p);
   };
   const closeForm = () => { if (!saving) setEditing(null); };
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k: keyof ProductForm) => (e: InputEvent) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const onFiles = async (e) => {
+  const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (!files.length) return;
@@ -105,7 +129,9 @@ const ShopProducts = () => {
     setUploading(true);
     try {
       const res = await uploadMultiple(files.slice(0, room));
-      const list = Array.isArray(res?.data) ? res.data : res?.data?.files || [];
+      // Older upload responses sent the file array itself as data.
+      const body = res?.data as UploadedFile[] | { files?: UploadedFile[] } | undefined;
+      const list = Array.isArray(body) ? body : body?.files || [];
       const urls = list.map((f) => f.url).filter(Boolean);
       if (!urls.length) throw new Error('Upload returned no file URL');
       setForm((f) => ({ ...f, images: [...f.images, ...urls] }));
@@ -116,13 +142,13 @@ const ShopProducts = () => {
     }
   };
 
-  const save = async (e) => {
+  const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const price = Number(form.price);
     const qty = Number(form.quantity);
     const minStock = Number(form.min_stock);
     if (form.name.trim().length < 2) return toast.error('Enter a product name (at least 2 characters)');
-    const dup = products.find((p) => isActiveProduct(p) && p.name.trim().toLowerCase() === form.name.trim().toLowerCase() && (editing === 'new' || p.id !== editing.id));
+    const dup = products.find((p) => isActiveProduct(p) && p.name.trim().toLowerCase() === form.name.trim().toLowerCase() && (editing === 'new' || p.id !== editing?.id));
     if (dup) return toast.error(`You already have a product called "${dup.name}"`);
     if (!(price > 0)) return toast.error('Enter a selling price greater than 0');
     if (form.cost !== '' && !(Number(form.cost) >= 0)) return toast.error('Cost must be 0 or more');
@@ -135,13 +161,13 @@ const ShopProducts = () => {
       brand: form.brand.trim() || null, variety: form.variety.trim() || null, description: form.description.trim() || null,
       images: form.images,
       ...(form.expiry_date ? { expiry_date: form.expiry_date } : {}),
-    };
+    } as InventoryItemInput; // the API accepts null to clear these fields; InventoryItemInput does not list null
     setSaving(true);
     try {
       if (editing === 'new') {
-        await addToShopInventory({ ...payload, quantity: qty, supplier_id: shop.id });
+        await addToShopInventory({ ...payload, quantity: qty, supplier_id: shop?.id });
         toast.success('Product added');
-      } else {
+      } else if (editing) {
         await updateShopInventory(editing.id, payload);
         toast.success('Product updated');
       }
@@ -154,7 +180,7 @@ const ShopProducts = () => {
     }
   };
 
-  const discontinue = async (p) => {
+  const discontinue = async (p: Product) => {
     const ok = await confirm(`Remove "${p.name}" from your catalogue? It will be marked as discontinued and can no longer be ordered.`, { confirmLabel: 'Remove product' });
     if (!ok) return;
     try {
@@ -317,7 +343,7 @@ const ShopProducts = () => {
               </div>
             )}
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-              {[
+              {([
                 ['Price', `${rwf(viewing.price)} / ${viewing.unit}`],
                 ['Cost', viewing.cost != null ? rwf(viewing.cost) : '—'],
                 ['In stock', `${num(viewing.quantity)} ${viewing.unit}`],
@@ -328,7 +354,7 @@ const ShopProducts = () => {
                 ['Expiry', fmtDate(viewing.expiry_date)],
                 ['Added', fmtDate(viewing.created_at)],
                 ['Status', <StockBadge key="s" product={viewing} />],
-              ].map(([k, v]) => (
+              ] as [string, ReactNode][]).map(([k, v]) => (
                 <div key={k}><dt className="text-slate-500">{k}</dt><dd className="font-medium text-slate-900">{v}</dd></div>
               ))}
             </dl>

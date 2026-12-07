@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Store, Plus, Search, Pencil, Trash2, Power, Users as UsersIcon, UserX, KeyRound, Link2 } from 'lucide-react';
-import { listUsersPage, createUser, updateUser, deleteUser, updateUserStatus } from '../../services/usersService';
-import { getAllShops } from '../../services/shopService';
+import {
+  listUsersPage, createUser, updateUser, deleteUser, updateUserStatus,
+  type CreatedUser, type Pagination as PageMeta, type User, type UserCreate, type UserUpdate,
+} from '../../services/usersService';
+import { getAllShops, type Shop } from '../../services/shopService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
@@ -10,10 +13,13 @@ import {
 
 const PAGE_SIZE = 15;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const errMsg = (e, fallback) => e?.response?.data?.errors?.[0]?.msg || e?.response?.data?.message || e?.message || fallback;
-const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : '—');
+const errMsg = (e: unknown, fallback: string): string => {
+  const err = e as { message?: string; response?: { data?: { message?: string; errors?: { msg?: string }[] } } } | null | undefined;
+  return err?.response?.data?.errors?.[0]?.msg || err?.response?.data?.message || err?.message || fallback;
+};
+const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleDateString() : '—');
 
-function useDebounced(value, delay = 350) {
+function useDebounced<T>(value: T, delay = 350): T {
   const [v, setV] = useState(value);
   useEffect(() => {
     const t = setTimeout(() => setV(value), delay);
@@ -22,30 +28,47 @@ function useDebounced(value, delay = 350) {
   return v;
 }
 
+interface ManagerForm {
+  full_name: string;
+  email: string;
+  phone: string;
+}
+
+type ManagerDialog =
+  | { type: 'create' }
+  | { type: 'edit'; manager: User }
+  | { type: 'created'; user: CreatedUser };
+
+interface Counts {
+  all: number;
+  inactive: number;
+  linked: number;
+}
+
 export default function ShopManagers() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [rows, setRows] = useState<User[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageMeta>>({});
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounced(search);
-  const [status, setStatus] = useState('');
-  const [counts, setCounts] = useState(null);
-  const [shopsByManager, setShopsByManager] = useState({});
+  const [status, setStatus] = useState<'' | 'active' | 'inactive'>('');
+  const [counts, setCounts] = useState<Counts | null>(null);
+  const [shopsByManager, setShopsByManager] = useState<Record<string, Shop>>({});
 
-  const [dialog, setDialog] = useState(null);
-  const [form, setForm] = useState({ full_name: '', email: '', phone: '' });
+  const [dialog, setDialog] = useState<ManagerDialog | null>(null);
+  const [form, setForm] = useState<ManagerForm>({ full_name: '', email: '', phone: '' });
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await listUsersPage('shop-managers', { page, limit: PAGE_SIZE, search: debouncedSearch, status });
+      const res = await listUsersPage('shop-managers', { page, limit: PAGE_SIZE, search: debouncedSearch, status: status || undefined });
       setRows(res.data);
       setPagination(res.pagination);
     } catch (e) {
@@ -63,7 +86,7 @@ export default function ShopManagers() {
         getAllShops().catch(() => null),
       ]);
       const shops = Array.isArray(shopsRes?.data) ? shopsRes.data : [];
-      const map = {};
+      const map: Record<string, Shop> = {};
       shops.forEach((s) => { if (s.manager_id) map[s.manager_id] = s; });
       setShopsByManager(map);
       setCounts({ all: all.pagination.total ?? 0, inactive: inactive.pagination.total ?? 0, linked: Object.keys(map).length });
@@ -79,24 +102,25 @@ export default function ShopManagers() {
   const refresh = () => { load(); loadSummary(); };
 
   const openCreate = () => { setForm({ full_name: '', email: '', phone: '' }); setDialog({ type: 'create' }); };
-  const openEdit = (m) => { setForm({ full_name: m.full_name || '', email: m.email || '', phone: m.phone || '' }); setDialog({ type: 'edit', manager: m }); };
+  const openEdit = (m: User) => { setForm({ full_name: m.full_name || '', email: m.email || '', phone: m.phone || '' }); setDialog({ type: 'edit', manager: m }); };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!dialog) return;
     if (form.full_name.trim().length < 2) { toast.error('Full name must be at least 2 characters'); return; }
     if (dialog.type === 'create' && !EMAIL_RE.test(form.email.trim())) { toast.error('Enter a valid email address'); return; }
     setSaving(true);
     try {
       if (dialog.type === 'create') {
-        const payload = { full_name: form.full_name.trim(), email: form.email.trim(), role: 'shop_manager' };
+        const payload: UserCreate = { full_name: form.full_name.trim(), email: form.email.trim(), role: 'shop_manager' };
         if (form.phone.trim()) payload.phone = form.phone.trim();
         const created = await createUser(payload);
         toast.success('Shop manager created');
         setDialog({ type: 'created', user: created });
       } else {
-        const payload = { full_name: form.full_name.trim() };
+        const payload: UserUpdate = { full_name: form.full_name.trim() };
         if (form.phone.trim()) payload.phone = form.phone.trim();
-        await updateUser(dialog.manager.id, payload);
+        if (dialog.type === 'edit') await updateUser(dialog.manager.id, payload);
         toast.success('Shop manager updated');
         setDialog(null);
       }
@@ -108,8 +132,8 @@ export default function ShopManagers() {
     }
   };
 
-  const toggleStatus = async (m) => {
-    const next = m.status === 'active' ? 'inactive' : 'active';
+  const toggleStatus = async (m: User) => {
+    const next = m.status === 'active' ? 'inactive' as const : 'active' as const;
     const ok = await confirm(`${next === 'inactive' ? 'Deactivate' : 'Reactivate'} ${m.full_name}?${next === 'inactive' ? ' They will no longer be able to sign in.' : ''}`, {
       confirmLabel: next === 'inactive' ? 'Deactivate' : 'Reactivate', danger: next === 'inactive',
     });
@@ -123,7 +147,7 @@ export default function ShopManagers() {
     }
   };
 
-  const remove = async (m) => {
+  const remove = async (m: User) => {
     const shop = shopsByManager[m.id];
     const ok = await confirm(`Delete ${m.full_name}?${shop ? ` They manage "${shop.shopName}".` : ''} This cannot be undone.`, { confirmLabel: 'Delete' });
     if (!ok) return;
@@ -160,7 +184,7 @@ export default function ShopManagers() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input className={`${inputClass} pl-9`} placeholder="Search name or email" aria-label="Search shop managers" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <select className={inputClass} aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <select className={inputClass} aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as '' | 'active' | 'inactive')}>
             <option value="">Any status</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>

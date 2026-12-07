@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Store, Plus, Search, Download, Eye, Pencil, Trash2, Wallet, Ban } from 'lucide-react';
 import AddShopForm from '../../../components/AddShopForm/AddShopForm';
-import { getAllShops, deleteShop, exportShopsToExcel } from '../../../services/shopService';
+import { getAllShops, deleteShop, exportShopsToExcel, type Shop } from '../../../services/shopService';
 import { RWANDA_PROVINCES } from '../../../utils/rwanda';
 import { useToast } from '../../../components/Ui/Toast';
 import { useConfirm } from '../../../components/Ui/ConfirmDialog';
@@ -14,15 +14,15 @@ const PAGE_SIZE = 15;
 export default function ShopsTab() {
   const toast = useToast();
   const confirm = useConfirm();
-  const [shops, setShops] = useState([]);
+  const [shops, setShops] = useState<Shop[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [province, setProvince] = useState('');
   const [selling, setSelling] = useState('');
   const [page, setPage] = useState(1);
-  const [form, setForm] = useState(null); // { shop? }
-  const [detail, setDetail] = useState(null);
+  const [form, setForm] = useState<{ shop?: Shop } | null>(null);
+  const [detail, setDetail] = useState<Shop | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -53,7 +53,7 @@ export default function ShopsTab() {
   const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const provinces = [...new Set([...RWANDA_PROVINCES, ...shops.map((s) => s.province).filter(Boolean)])];
 
-  const remove = async (shop) => {
+  const remove = async (shop: Shop) => {
     const ok = await confirm(`Delete ${shop.shopName}? This cannot be undone.`, { confirmLabel: 'Delete shop' });
     if (!ok) return;
     try {

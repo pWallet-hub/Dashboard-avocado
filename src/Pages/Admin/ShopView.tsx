@@ -6,7 +6,7 @@ import ProductsTab from './shops/ProductsTab';
 
 /** Admin: manage input shops (wallets, selling permission) and the product catalogue. */
 export default function ShopView() {
-  const [tab, setTab] = useState('shops');
+  const [tab, setTab] = useState<'shops' | 'products'>('shops');
   return (
     <Page>
       <PageHeader

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
 import { TrendingUp, TrendingDown, Minus, RefreshCw, Plus, Trash2, X, LineChart as LineChartIcon } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, Legend, CartesianGrid } from 'recharts';
 import { ALL_DISTRICTS, RWANDA_PROVINCES, RWANDA_DISTRICTS } from '../../utils/rwanda';
@@ -13,21 +13,50 @@ import {
   createMarketPrice,
   deleteMarketPrice,
   pivotTrendSeries,
+  type Grade,
+  type MarketPrice,
+  type PriceSummaryRow,
+  type PriceType,
+  type TrendRow,
 } from '../../services/marketPricesService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import { Page, PageHeader, Card, StatGrid, Badge, Button, Field, inputClass, EmptyState, Table, Td } from '../../components/Ui/kit';
 
-const LINE_COLORS = { farm_gate: '#15803d', wholesale: '#2563eb', retail: '#d97706', export: '#7c3aed' };
+const LINE_COLORS: Record<PriceType, string> = { farm_gate: '#15803d', wholesale: '#2563eb', retail: '#d97706', export: '#7c3aed' };
 const VARIETIES = ['Hass', 'Fuerte', 'Ettinger', 'Local'];
-const rwf = (n) => (n === null || n === undefined ? '—' : `${Math.round(n).toLocaleString()} RWF`);
+const rwf = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${Math.round(n).toLocaleString()} RWF`);
 // Local date (not UTC): in Rwanda (UTC+2) toISOString() is still "yesterday" until 02:00.
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-const emptyForm = () => ({
+interface PriceForm {
+  price_per_kg: string;
+  price_type: PriceType;
+  grade: Grade;
+  variety: string;
+  province: string;
+  district: string;
+  market_name: string;
+  source: string;
+  price_date: string;
+}
+
+interface PriceFilters {
+  variety: string;
+  district: string;
+  price_type: PriceType | '';
+}
+
+interface MarketPricesProps {
+  role?: string;
+}
+
+type PriceHistory = Awaited<ReturnType<typeof listMarketPrices>>;
+
+const emptyForm = (): PriceForm => ({
   price_per_kg: '',
   price_type: 'farm_gate',
   grade: 'grade_a',
@@ -39,7 +68,7 @@ const emptyForm = () => ({
   price_date: today(),
 });
 
-const ChangeBadge = ({ value }) => {
+const ChangeBadge = ({ value }: { value: number | null | undefined }) => {
   if (value === null || value === undefined) return <span className="text-xs text-slate-400">No prior data</span>;
   const Icon = value > 0 ? TrendingUp : value < 0 ? TrendingDown : Minus;
   const color = value > 0 ? 'text-brand-700' : value < 0 ? 'text-rose-600' : 'text-slate-500';
@@ -56,21 +85,21 @@ const ChangeBadge = ({ value }) => {
  * Market price information (e-Soko style). Everyone can read prices;
  * admins and agents can record them; only admins can delete.
  */
-const MarketPrices = ({ role = 'farmer' }) => {
+const MarketPrices = ({ role = 'farmer' }: MarketPricesProps) => {
   const toast = useToast();
   const confirm = useConfirm();
   const canRecord = role === 'admin' || role === 'agent';
   const canDelete = role === 'admin';
 
-  const [filters, setFilters] = useState({ variety: 'Hass', district: '', price_type: '' });
-  const [summary, setSummary] = useState([]);
-  const [trend, setTrend] = useState([]);
-  const [latest, setLatest] = useState([]);
-  const [history, setHistory] = useState({ data: [], pagination: { page: 1, totalPages: 1 } });
+  const [filters, setFilters] = useState<PriceFilters>({ variety: 'Hass', district: '', price_type: '' });
+  const [summary, setSummary] = useState<PriceSummaryRow[]>([]);
+  const [trend, setTrend] = useState<TrendRow[]>([]);
+  const [latest, setLatest] = useState<MarketPrice[]>([]);
+  const [history, setHistory] = useState<PriceHistory>({ data: [], pagination: { page: 1, totalPages: 1 } });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState<PriceForm>(emptyForm);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -87,7 +116,7 @@ const MarketPrices = ({ role = 'farmer' }) => {
       setLatest(l);
       setHistory(h);
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setLoading(false);
     }
@@ -98,14 +127,14 @@ const MarketPrices = ({ role = 'farmer' }) => {
   }, [load]);
 
   const districts = useMemo(() => [...new Set([...ALL_DISTRICTS, ...latest.map((p) => p.district)])].sort(), [latest]);
-  const visibleTypes = filters.price_type ? [filters.price_type] : PRICE_TYPES.map((t) => t.value);
+  const visibleTypes: PriceType[] = filters.price_type ? [filters.price_type] : PRICE_TYPES.map((t) => t.value);
 
-  const setFilter = (key, value) => {
+  const setFilter = <K extends keyof PriceFilters>(key: K, value: PriceFilters[K]) => {
     setPage(1);
     setFilters((f) => ({ ...f, [key]: value }));
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSaving(true);
     try {
@@ -115,13 +144,13 @@ const MarketPrices = ({ role = 'farmer' }) => {
       setShowForm(false);
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setSaving(false);
     }
   };
 
-  const remove = async (price) => {
+  const remove = async (price: MarketPrice) => {
     const ok = await confirm(`Delete the ${labelFor(PRICE_TYPES, price.price_type)} price for ${price.district} on ${new Date(price.price_date).toLocaleDateString()}?`, {
       confirmLabel: 'Delete',
     });
@@ -131,7 +160,7 @@ const MarketPrices = ({ role = 'farmer' }) => {
       toast.success('Price deleted');
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     }
   };
 
@@ -175,7 +204,7 @@ const MarketPrices = ({ role = 'farmer' }) => {
           </select>
         </Field>
         <Field label="Price type">
-          <select className={input} value={filters.price_type} onChange={(e) => setFilter('price_type', e.target.value)} aria-label="Price type">
+          <select className={input} value={filters.price_type} onChange={(e) => setFilter('price_type', e.target.value as PriceType | '')} aria-label="Price type">
             <option value="">All price types</option>
             {PRICE_TYPES.map((t) => (
               <option key={t.value} value={t.value}>{t.label}</option>
@@ -194,12 +223,12 @@ const MarketPrices = ({ role = 'farmer' }) => {
                   onChange={(e) => setForm({ ...form, price_per_kg: e.target.value })} />
               </Field>
               <Field label="Price type">
-                <select className={input} value={form.price_type} onChange={(e) => setForm({ ...form, price_type: e.target.value })}>
+                <select className={input} value={form.price_type} onChange={(e) => setForm({ ...form, price_type: e.target.value as PriceType })}>
                   {PRICE_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                 </select>
               </Field>
               <Field label="Grade">
-                <select className={input} value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value })}>
+                <select className={input} value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value as Grade })}>
                   {GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
                 </select>
               </Field>
@@ -244,7 +273,7 @@ const MarketPrices = ({ role = 'farmer' }) => {
       {/* Summary cards */}
       <StatGrid>
         {PRICE_TYPES.map((t) => {
-          const s = summary.find((x) => x.price_type === t.value) || {};
+          const s = summary.find((x) => x.price_type === t.value) || ({} as Partial<PriceSummaryRow>);
           return (
             <div key={t.value} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex items-center gap-2">
@@ -277,7 +306,7 @@ const MarketPrices = ({ role = 'farmer' }) => {
                 <YAxis tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} width={48} tickFormatter={(v) => v.toLocaleString()} />
                 <Tooltip
                   contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(15,23,42,.08)' }}
-                  formatter={(v, name) => [rwf(v), labelFor(PRICE_TYPES, name)]}
+                  formatter={(v, name) => [rwf(v as number), labelFor(PRICE_TYPES, name as string)]}
                   labelFormatter={(d) => `Week of ${new Date(d).toLocaleDateString()}`}
                 />
                 <Legend iconType="circle" formatter={(name) => <span className="text-sm text-slate-600">{labelFor(PRICE_TYPES, name)}</span>} />

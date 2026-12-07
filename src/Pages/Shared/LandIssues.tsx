@@ -3,7 +3,7 @@ import { MapPinOff, ExternalLink, MapPinned } from 'lucide-react';
 import { Page, PageHeader, Card, Badge, Button, Table, Td, EmptyState, Spinner, ErrorState, Pagination, Dialog, inputClass } from '../../components/Ui/kit';
 import LandEditor from '../../components/Map/LandEditor';
 import { ALL_DISTRICTS } from '../../utils/rwanda';
-import { getLandIssues } from '../../services/activationService';
+import { getLandIssues, type LandIssueRow, type LandIssues as LandIssuesData } from '../../services/activationService';
 import { RWASIS_PORTAL_URL } from '../../services/landService';
 
 const ISSUES = [
@@ -21,18 +21,28 @@ const ISSUES = [
  * after a visit (or by tracing the parcel seen on RwaSIS). Opening a row edits
  * the farm's land right here.
  */
-export default function LandIssues({ role }) {
-  const [filters, setFilters] = useState({ code: 'upi_without_boundary', district: '', page: 1 });
-  const [data, setData] = useState(null);
+interface LandIssuesProps {
+  role?: string;
+}
+
+interface IssueFilters {
+  code: string;
+  district: string;
+  page: number;
+}
+
+export default function LandIssues({ role }: LandIssuesProps) {
+  const [filters, setFilters] = useState<IssueFilters>({ code: 'upi_without_boundary', district: '', page: 1 });
+  const [data, setData] = useState<LandIssuesData | null>(null);
   const [error, setError] = useState('');
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState<LandIssueRow | null>(null);
 
   const load = useCallback(async () => {
     setError('');
     try {
       setData(await getLandIssues({ ...filters, limit: 25 }));
     } catch (e) {
-      setError(e.message);
+      setError((e as Error).message);
     }
   }, [filters]);
 
@@ -40,7 +50,7 @@ export default function LandIssues({ role }) {
     load();
   }, [load]);
 
-  const set = (patch) => setFilters((f) => ({ ...f, page: 1, ...patch }));
+  const set = (patch: Partial<IssueFilters>) => setFilters((f) => ({ ...f, page: 1, ...patch }));
 
   return (
     <Page>
@@ -91,7 +101,7 @@ export default function LandIssues({ role }) {
               ))}
             </Table>
           )}
-          <Pagination page={data.page} totalPages={Math.ceil(data.total / data.limit)} total={data.total} onChange={(page) => setFilters((f) => ({ ...f, page }))} />
+          <Pagination page={data.page} totalPages={Math.ceil(data.total / data.limit)} total={data.total} onChange={(page: number) => setFilters((f) => ({ ...f, page }))} />
         </Card>
       )}
 

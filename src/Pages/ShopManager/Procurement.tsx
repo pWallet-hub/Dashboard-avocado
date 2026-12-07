@@ -1,26 +1,56 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ClipboardList, Plus, Trash2, Send, CheckCircle2, XCircle, PackageCheck, Eye, RefreshCw } from 'lucide-react';
 import {
   listPurchaseOrders, createPurchaseOrder, getPurchaseOrder, submitPurchaseOrder, approvePurchaseOrder,
   cancelPurchaseOrder, receiveGoods,
+  type PurchaseOrder, type PurchaseOrderPagination, type PurchaseOrderStatus,
 } from '../../services/procurementService';
-import { getSuppliers } from '../../services/marketStorageService';
-import { getAllProducts } from '../../services/productsService';
+import { getSuppliers, type Supplier } from '../../services/marketStorageService';
+import { getAllProducts, type Product } from '../../services/productsService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
-  Page, PageHeader, Card, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Badge,
+  Page, PageHeader, Card, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Badge, type Tone,
 } from '../../components/Ui/kit';
 import { useMyShop, fetchAllShopProducts, rwf, num, fmtDate, fmtDateTime, humanize, errMsg } from './shopCommon';
 
-const STATUSES = ['draft', 'submitted', 'approved', 'ordered', 'partially_received', 'fully_received', 'cancelled'];
-const STATUS_TONE = { draft: 'slate', submitted: 'amber', approved: 'blue', ordered: 'blue', partially_received: 'amber', fully_received: 'brand', cancelled: 'rose' };
+const STATUSES: PurchaseOrderStatus[] = ['draft', 'submitted', 'approved', 'ordered', 'partially_received', 'fully_received', 'cancelled'];
+const STATUS_TONE: Record<string, Tone> = { draft: 'slate', submitted: 'amber', approved: 'blue', ordered: 'blue', partially_received: 'amber', fully_received: 'brand', cancelled: 'rose' };
 // The backend only accepts receipts while a PO is approved or ordered (routes/procurement.ts).
-const RECEIVABLE = ['approved', 'ordered'];
+const RECEIVABLE: PurchaseOrderStatus[] = ['approved', 'ordered'];
 const PAGE_SIZE = 10;
-const emptyItem = () => ({ product_id: '', product_name: '', quantity_ordered: '1', unit_price: '' });
+interface NewItem {
+  product_id: string;
+  product_name: string;
+  quantity_ordered: string;
+  unit_price: string;
+}
 
-const StatusBadge = ({ status }) => <Badge tone={STATUS_TONE[status] || 'slate'}>{humanize(status)}</Badge>;
+interface NewPO {
+  supplier_id: string;
+  expected_date: string;
+  notes: string;
+  items: NewItem[];
+}
+
+interface ReceiptLine {
+  product_name: string;
+  product_id: string;
+  outstanding: number;
+  quantity: string;
+  unit_price: number;
+}
+
+interface ReceiptForm {
+  notes: string;
+  items: ReceiptLine[];
+}
+
+type PoAction = (poId: string) => Promise<unknown>;
+
+const emptyItem = (): NewItem => ({ product_id: '', product_name: '', quantity_ordered: '1', unit_price: '' });
+
+const StatusBadge = ({ status }: { status: string }) => <Badge tone={STATUS_TONE[status] || 'slate'}>{humanize(status)}</Badge>;
 
 /** Purchase orders to suppliers. Used by shop managers (create/submit/receive) and admins (also approve/cancel). */
 const Procurement = () => {
@@ -30,23 +60,23 @@ const Procurement = () => {
   const shopState = useMyShop();
   const { shop } = shopState;
 
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1, totalItems: 0 });
+  const [rows, setRows] = useState<PurchaseOrder[]>([]);
+  const [pagination, setPagination] = useState<Partial<PurchaseOrderPagination>>({ currentPage: 1, totalPages: 1, totalItems: 0 });
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [suppliers, setSuppliers] = useState([]);
-  const [catalog, setCatalog] = useState([]);
+  const [error, setError] = useState<string | null>(null);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [catalog, setCatalog] = useState<Product[]>([]);
 
   const [creating, setCreating] = useState(false);
-  const [newPO, setNewPO] = useState({ supplier_id: '', expected_date: '', notes: '', items: [emptyItem()] });
+  const [newPO, setNewPO] = useState<NewPO>({ supplier_id: '', expected_date: '', notes: '', items: [emptyItem()] });
   const [saving, setSaving] = useState(false);
 
-  const [selected, setSelected] = useState(null); // full PO
+  const [selected, setSelected] = useState<PurchaseOrder | null>(null); // full PO
   const [detailLoading, setDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [receipt, setReceipt] = useState(null); // { notes, items }
+  const [receipt, setReceipt] = useState<ReceiptForm | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -77,7 +107,7 @@ const Procurement = () => {
   const catalogById = useMemo(() => new Map(catalog.map((p) => [p.id, p])), [catalog]);
 
   // ── create ──
-  const setItem = (i, k, v) => setNewPO((po) => ({
+  const setItem = (i: number, k: keyof NewItem, v: string) => setNewPO((po) => ({
     ...po,
     items: po.items.map((it, j) => {
       if (j !== i) return it;
@@ -88,7 +118,7 @@ const Procurement = () => {
   }));
   const poTotal = newPO.items.reduce((s, it) => s + Number(it.quantity_ordered || 0) * Number(it.unit_price || 0), 0);
 
-  const create = async (e) => {
+  const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!newPO.supplier_id) return toast.error('Choose a supplier');
     for (const it of newPO.items) {
@@ -120,7 +150,7 @@ const Procurement = () => {
   };
 
   // ── detail & actions ──
-  const openDetail = async (po) => {
+  const openDetail = async (po: PurchaseOrder) => {
     setSelected(po);
     setDetailLoading(true);
     try {
@@ -132,7 +162,8 @@ const Procurement = () => {
     }
   };
 
-  const act = async (fn, msg, confirmMsg, confirmLabel, danger = true) => {
+  const act = async (fn: PoAction, msg: string, confirmMsg?: string, confirmLabel?: string, danger = true) => {
+    if (!selected) return;
     if (confirmMsg && !(await confirm(confirmMsg, { confirmLabel, danger }))) return;
     setBusy(true);
     try {
@@ -147,7 +178,7 @@ const Procurement = () => {
     }
   };
 
-  const openReceipt = () => setReceipt({
+  const openReceipt = () => selected && setReceipt({
     notes: '',
     items: (selected.items || []).map((it) => ({
       product_name: it.product_name, product_id: it.product_id || '',
@@ -157,8 +188,9 @@ const Procurement = () => {
     })),
   });
 
-  const submitReceipt = async (e) => {
+  const submitReceipt = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!receipt || !selected) return;
     const items = receipt.items.filter((it) => Number(it.quantity) > 0);
     if (!items.length) return toast.error('Enter the quantity received for at least one item');
     if (items.some((it) => !Number.isInteger(Number(it.quantity)))) return toast.error('Quantities must be whole numbers');
@@ -291,10 +323,10 @@ const Procurement = () => {
                 ))}
               </Table>
               {po.notes && <p className="text-sm text-slate-600">{po.notes}</p>}
-              {po.receipts?.length > 0 && (
+              {(po.receipts?.length ?? 0) > 0 && (
                 <div className="space-y-2">
                   <p className="text-sm font-medium text-slate-900">Goods receipts</p>
-                  {po.receipts.map((r) => (
+                  {po.receipts?.map((r) => (
                     <div key={r.id} className="rounded-xl border border-slate-200 p-3 text-sm">
                       <div className="flex flex-wrap justify-between gap-2"><span className="font-medium text-slate-900">{r.receipt_number}</span><span className="text-slate-500">{fmtDateTime(r.received_date)}</span></div>
                       <p className="mt-1 text-slate-600">{(r.items || []).map((it) => `${it.product_name} × ${it.quantity}`).join(', ')}</p>
@@ -308,7 +340,7 @@ const Procurement = () => {
         </Dialog>
       )}
 
-      {receipt && (
+      {receipt && po && (
         <Dialog title={`Receive goods — ${po.po_number}`} subtitle="Enter what actually arrived. Linked products get their stock increased." size="lg" onClose={() => !busy && setReceipt(null)}
           footer={<>
             <Button variant="secondary" onClick={() => setReceipt(null)} disabled={busy}>Back</Button>
@@ -322,12 +354,12 @@ const Procurement = () => {
                   <Td>{num(it.outstanding)}</Td>
                   <Td>
                     <input aria-label={`Received quantity for ${it.product_name}`} type="number" min="0" step="1" className={`${inputClass} w-24`} value={it.quantity}
-                      onChange={(e) => setReceipt((r) => ({ ...r, items: r.items.map((x, j) => (j === i ? { ...x, quantity: e.target.value } : x)) }))} />
+                      onChange={(e) => setReceipt((r) => r && ({ ...r, items: r.items.map((x, j) => (j === i ? { ...x, quantity: e.target.value } : x)) }))} />
                   </Td>
                 </tr>
               ))}
             </Table>
-            <Field label="Notes"><input className={inputClass} value={receipt.notes} maxLength={500} onChange={(e) => setReceipt((r) => ({ ...r, notes: e.target.value }))} placeholder="e.g. delivery note number, condition" /></Field>
+            <Field label="Notes"><input className={inputClass} value={receipt.notes} maxLength={500} onChange={(e) => setReceipt((r) => r && ({ ...r, notes: e.target.value }))} placeholder="e.g. delivery note number, condition" /></Field>
           </form>
         </Dialog>
       )}

@@ -1,24 +1,40 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { createOrder, updateOrder, updateOrderStatus } from '../../services/orderService';
+import { createOrder, updateOrder, updateOrderStatus, type Order, type PaymentMethod } from '../../services/orderService';
+import type { Shop } from '../../services/shopService';
+import type { Product } from '../../services/productsService';
+import type { Customer } from '../../services/marketStorageService';
 import { useToast } from '../../components/Ui/Toast';
 import { Button, Dialog, Field, inputClass } from '../../components/Ui/kit';
 import { rwf, humanize, errMsg, PAYMENT_METHODS } from './shopCommon';
 
 const VAT = 0.18; // backend adds 18% VAT to every order
-const emptyLine = () => ({ product_id: '', quantity: '1' });
+interface Line {
+  product_id: string;
+  quantity: string;
+}
+const emptyLine = (): Line => ({ product_id: '', quantity: '1' });
+
+interface OrderFormProps {
+  mode?: 'order' | 'sale';
+  shop: Shop | null;
+  products: Product[];
+  customers: Customer[];
+  onClose: () => void;
+  onDone?: (order: Order) => void;
+}
 
 /**
  * Create an order for one of the shop's customers.
  * mode="sale": counter sale — order is marked paid and delivered straight away.
  * mode="order": delivery order — stays pending for normal processing.
  */
-export default function OrderForm({ mode = 'order', shop, products, customers, onClose, onDone }) {
+export default function OrderForm({ mode = 'order', shop, products, customers, onClose, onDone }: OrderFormProps) {
   const toast = useToast();
   const isSale = mode === 'sale';
   const [customerId, setCustomerId] = useState('');
   const [lines, setLines] = useState([emptyLine()]);
-  const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [address, setAddress] = useState({ street_address: '', city: shop?.district || '', province: shop?.province || '' });
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -28,14 +44,14 @@ export default function OrderForm({ mode = 'order', shop, products, customers, o
   const customer = customers.find((c) => c.id === customerId);
   const subtotal = lines.reduce((s, l) => s + Number(byId.get(l.product_id)?.price || 0) * Number(l.quantity || 0), 0);
 
-  const setLine = (i, k, v) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  const setLine = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!customer) return toast.error('Choose a customer');
     const chosen = lines.filter((l) => l.product_id);
     if (!chosen.length) return toast.error('Add at least one product');
-    const ids = new Set();
+    const ids = new Set<string>();
     for (const l of chosen) {
       const p = byId.get(l.product_id);
       const q = Number(l.quantity);
@@ -127,7 +143,7 @@ export default function OrderForm({ mode = 'order', shop, products, customers, o
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Payment method">
-            <select className={inputClass} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+            <select className={inputClass} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}>
               {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{humanize(m)}</option>)}
             </select>
           </Field>

@@ -43,18 +43,35 @@ import {
   Radio,
   Cpu,
 } from 'lucide-react';
+import type { IconType } from '../Ui/kit';
+
+/** Roles in URL form. The API uses shop_manager; URLs use shop-manager. */
+export type NavRole = 'admin' | 'agent' | 'farmer' | 'shop-manager';
+
+export interface NavLink {
+  to: string;
+  icon: IconType;
+  text: string;
+  /** Active only on this exact path, not its sub-pages. */
+  exact?: boolean;
+}
+
+export interface NavSection {
+  label: string;
+  links: NavLink[];
+}
 
 /** Normalise 'shop_manager' / 'shop-manager' etc. to the hyphen form used in URLs. */
-export const normalizeRole = (role) => (role ? String(role).replace('_', '-') : null);
+export const normalizeRole = (role: string | null | undefined): string | null => (role ? String(role).replace('_', '-') : null);
 
-export const ROLE_LABELS = {
+export const ROLE_LABELS: Record<NavRole, string> = {
   admin: 'Administrator',
   agent: 'Field Agent (VBA)',
   farmer: 'Farmer',
   'shop-manager': 'Shop Manager',
 };
 
-export const homeRouteFor = (role) => {
+export const homeRouteFor = (role: string | null | undefined): string => {
   switch (normalizeRole(role)) {
     case 'admin':
       return '/dashboard/admin';
@@ -68,7 +85,7 @@ export const homeRouteFor = (role) => {
 };
 
 /** Navigation grouped into labelled sections, per role. */
-export const NAV_SECTIONS = {
+export const NAV_SECTIONS: Record<NavRole, NavSection[]> = {
   admin: [
     {
       label: 'Overview',
@@ -263,7 +280,7 @@ export const NAV_SECTIONS = {
 };
 
 /** Detect the current role: explicit prop → URL → stored user. */
-export const detectRole = (propRole, pathname) => {
+export const detectRole = (propRole: string | null | undefined, pathname: string): string | null => {
   if (propRole) return normalizeRole(propRole);
   if (pathname.includes('/admin')) return 'admin';
   if (pathname.includes('/agent')) return 'agent';
@@ -280,15 +297,16 @@ export const detectRole = (propRole, pathname) => {
   return 'farmer';
 };
 
-export const isLinkActive = (link, pathname) => {
+export const isLinkActive = (link: Pick<NavLink, 'to' | 'exact'>, pathname: string): boolean => {
   const path = pathname.toLowerCase();
   const to = link.to.toLowerCase();
   return link.exact ? path === to || path === `${to}/` : path === to || path.startsWith(`${to}/`);
 };
 
 /** Find the nav entry (and its section) for the current URL — used by the TopBar title. */
-export const findActiveLink = (role, pathname) => {
-  const sections = NAV_SECTIONS[normalizeRole(role)] || NAV_SECTIONS.farmer;
+export const findActiveLink = (role: string | null | undefined, pathname: string): { section: string; link: NavLink } | null => {
+  const byRole: Partial<Record<string, NavSection[]>> = NAV_SECTIONS;
+  const sections = byRole[normalizeRole(role) ?? ''] || NAV_SECTIONS.farmer;
   for (const section of sections) {
     for (const link of section.links) {
       if (isLinkActive(link, pathname)) return { section: section.label, link };

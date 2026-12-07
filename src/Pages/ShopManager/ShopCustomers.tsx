@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Users, Plus, Search, Pencil, Eye, RefreshCw, UserX, UserCheck } from 'lucide-react';
 import {
   listCustomersPage, createCustomer, updateCustomer, getCustomerOrders, getCustomerStatistics,
+  type Customer, type CustomerInput, type CustomerOrder, type CustomerStatistics,
 } from '../../services/marketStorageService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
@@ -14,7 +15,38 @@ import { useMyShop, ShopGate, rwf, num, fmtDate, humanize, errMsg, OrderStatusBa
 const PAGE_SIZE = 15;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+?[\d\s-]{9,15}$/;
-const emptyForm = () => ({ first_name: '', last_name: '', email: '', phone: '', type: 'individual', company: '', address: '', notes: '', tags: '' });
+interface CustomerForm {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  type: string;
+  company: string;
+  address: string;
+  notes: string;
+  tags: string;
+}
+
+/** /customers/:id/orders sends whole Order rows; CustomerOrder only names some fields. */
+type CustomerOrderRow = CustomerOrder & { order_date?: string; payment_status?: string };
+
+interface CustomerDetail {
+  customer: Customer;
+  loading: boolean;
+  stats?: CustomerStatistics;
+  orders?: CustomerOrderRow[];
+  error?: string;
+}
+
+interface ListPagination {
+  page?: number;
+  totalPages?: number;
+  total?: number;
+}
+
+type InputEvent = ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>;
+
+const emptyForm = (): CustomerForm => ({ first_name: '', last_name: '', email: '', phone: '', type: 'individual', company: '', address: '', notes: '', tags: '' });
 
 const ShopCustomers = () => {
   const toast = useToast();
@@ -22,18 +54,18 @@ const ShopCustomers = () => {
   const shopState = useMyShop();
   const { shop } = shopState;
 
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [rows, setRows] = useState<Customer[]>([]);
+  const [pagination, setPagination] = useState<ListPagination>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [editing, setEditing] = useState(null); // 'new' | customer
-  const [form, setForm] = useState(emptyForm);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<'new' | Customer | null>(null);
+  const [form, setForm] = useState<CustomerForm>(emptyForm);
   const [saving, setSaving] = useState(false);
-  const [detail, setDetail] = useState(null); // { customer, stats, orders, loading, error }
+  const [detail, setDetail] = useState<CustomerDetail | null>(null);
 
   // debounce the search box
   useEffect(() => {
@@ -58,7 +90,7 @@ const ShopCustomers = () => {
   useEffect(() => { load(); }, [load]);
 
   const openNew = () => { setForm(emptyForm()); setEditing('new'); };
-  const openEdit = (c) => {
+  const openEdit = (c: Customer) => {
     const [first, ...rest] = (c.name || '').split(' ');
     setForm({
       first_name: c.first_name || first || '', last_name: c.last_name || rest.join(' '), email: c.email || '', phone: c.phone || '',
@@ -67,15 +99,15 @@ const ShopCustomers = () => {
     });
     setEditing(c);
   };
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k: keyof CustomerForm) => (e: InputEvent) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const save = async (e) => {
+  const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!form.first_name.trim()) return toast.error('Enter the customer\'s first name');
     if (!EMAIL_RE.test(form.email.trim())) return toast.error('Enter a valid email address');
     if (!PHONE_RE.test(form.phone.trim())) return toast.error('Enter a valid phone number, e.g. +250788123456');
     if (form.type === 'business' && !form.company.trim()) return toast.error('Enter the business name');
-    const payload = {
+    const payload: CustomerInput = {
       first_name: form.first_name.trim(), last_name: form.last_name.trim(),
       name: [form.first_name.trim(), form.last_name.trim()].filter(Boolean).join(' '),
       email: form.email.trim(), phone: form.phone.trim(), type: form.type,
@@ -88,7 +120,7 @@ const ShopCustomers = () => {
       if (editing === 'new') {
         await createCustomer(payload);
         toast.success('Customer added');
-      } else {
+      } else if (editing) {
         await updateCustomer(editing.id, payload);
         toast.success('Customer updated');
       }
@@ -101,7 +133,7 @@ const ShopCustomers = () => {
     }
   };
 
-  const toggleActive = async (c) => {
+  const toggleActive = async (c: Customer) => {
     const deactivate = c.status !== 'inactive';
     if (deactivate) {
       const ok = await confirm(`Deactivate ${c.name}? They stay in your records but can no longer be chosen for new orders.`, { confirmLabel: 'Deactivate' });
@@ -116,11 +148,11 @@ const ShopCustomers = () => {
     }
   };
 
-  const openDetail = async (customer) => {
+  const openDetail = async (customer: Customer) => {
     setDetail({ customer, loading: true });
     try {
       const [stats, orders] = await Promise.all([getCustomerStatistics(customer.id), getCustomerOrders(customer.id)]);
-      setDetail({ customer, stats, orders: Array.isArray(orders) ? orders : [], loading: false });
+      setDetail({ customer, stats, orders: Array.isArray(orders) ? (orders as CustomerOrderRow[]) : [], loading: false });
     } catch (err) {
       setDetail({ customer, loading: false, error: errMsg(err, 'Could not load customer details') });
     }
@@ -224,15 +256,15 @@ const ShopCustomers = () => {
                 <StatCard label="Total spent" value={rwf(detail.stats?.total_spent)} tone="slate" />
                 <StatCard label="Last order" value={fmtDate(detail.stats?.last_order_date)} tone="slate" />
               </StatGrid>
-              {detail.stats?.favorite_products?.length > 0 && (
+              {(detail.stats?.favorite_products?.length ?? 0) > 0 && (
                 <div>
                   <p className="mb-2 text-sm font-medium text-slate-900">Favourite products</p>
                   <div className="flex flex-wrap gap-2">
-                    {detail.stats.favorite_products.map((f) => <Badge key={f.product_id} tone="brand">{f.product_name} × {num(f.total_quantity)}</Badge>)}
+                    {detail.stats?.favorite_products.map((f) => <Badge key={f.product_id} tone="brand">{f.product_name} × {num(f.total_quantity)}</Badge>)}
                   </div>
                 </div>
               )}
-              {detail.orders.length === 0 ? <EmptyState title="No orders yet" /> : (
+              {!detail.orders?.length ? <EmptyState title="No orders yet" /> : (
                 <Table head={['Order', 'Date', 'Total', 'Status', 'Payment']}>
                   {detail.orders.map((o) => (
                     <tr key={o.id}>

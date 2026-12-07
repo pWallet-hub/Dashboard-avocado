@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { User, Mail, Phone, ShieldCheck, KeyRound, MapPin } from 'lucide-react';
 import { updateProfile, changePassword, getProfile } from '../../services/authService';
+import type { User as AccountUser } from '../../services/usersService';
 import { useToast } from '../Ui/Toast';
 import { Page, PageHeader, Card, Badge, Button, Field, inputClass, Spinner, ErrorState } from '../Ui/kit';
 import ProfilePictureUploader from './ProfilePictureUploader';
 
-const ROLE_LABELS = { admin: 'Administrator', agent: 'Field Agent (VBA)', farmer: 'Farmer', shop_manager: 'Shop Manager' };
+const ROLE_LABELS: Partial<Record<string, string>> = { admin: 'Administrator', agent: 'Field Agent (VBA)', farmer: 'Farmer', shop_manager: 'Shop Manager' };
 const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&]).{8,}$/;
 
-const syncTopBarPicture = (email, url) => {
+const syncTopBarPicture = (email: string | undefined, url: string | null) => {
   const key = localStorage.getItem('username') || email;
   if (!key) return;
   try {
@@ -24,26 +25,54 @@ const syncTopBarPicture = (email, url) => {
  * location, profile picture and password. Saves through PUT /auth/profile and
  * PUT /auth/password.
  */
-const UserProfile = ({ user: initialUser, onUpdate }) => {
+/** The keys of User.profile this page reads and writes (profile is free-form JSON). */
+interface AccountProfile {
+  province?: string;
+  district?: string;
+  sector?: string;
+  picture?: string | null;
+}
+
+const profileOf = (u: AccountUser | null | undefined): AccountProfile | null | undefined => u?.profile as AccountProfile | null | undefined;
+
+interface ProfileForm {
+  full_name: string;
+  phone: string;
+  province: string;
+  district: string;
+  sector: string;
+}
+
+export interface UserProfileProps {
+  user?: AccountUser | null;
+  onUpdate?: (user: AccountUser) => void;
+  /** Accepted for callers that pass it; not used. */
+  isOpen?: boolean;
+  /** Accepted for callers that pass it; not used. */
+  onClose?: () => void;
+}
+
+const UserProfile = ({ user: initialUser, onUpdate }: UserProfileProps) => {
   const toast = useToast();
-  const [user, setUser] = useState(initialUser || null);
+  const [user, setUser] = useState<AccountUser | null>(initialUser || null);
   const [loading, setLoading] = useState(!initialUser);
-  const [loadError, setLoadError] = useState(null);
-  const [form, setForm] = useState({ full_name: '', phone: '', province: '', district: '', sector: '' });
-  const [errors, setErrors] = useState({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [form, setForm] = useState<ProfileForm>({ full_name: '', phone: '', province: '', district: '', sector: '' });
+  const [errors, setErrors] = useState<Partial<Record<keyof ProfileForm, string>>>({});
   const [saving, setSaving] = useState(false);
   const [pw, setPw] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwError, setPwError] = useState('');
   const [pwSaving, setPwSaving] = useState(false);
 
-  const fill = (u) => {
+  const fill = (u: AccountUser) => {
     setUser(u);
+    const profile = profileOf(u);
     setForm({
       full_name: u?.full_name || '',
       phone: u?.phone || '',
-      province: u?.profile?.province || '',
-      district: u?.profile?.district || '',
-      sector: u?.profile?.sector || '',
+      province: profile?.province || '',
+      district: profile?.district || '',
+      sector: profile?.sector || '',
     });
   };
 
@@ -53,7 +82,7 @@ const UserProfile = ({ user: initialUser, onUpdate }) => {
     try {
       fill(await getProfile());
     } catch (e) {
-      setLoadError(e?.message || 'Failed to load profile');
+      setLoadError((e as Error | null)?.message || 'Failed to load profile');
     } finally {
       setLoading(false);
     }
@@ -69,14 +98,14 @@ const UserProfile = ({ user: initialUser, onUpdate }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const set = (k, v) => {
+  const set = (k: keyof ProfileForm, v: string) => {
     setForm((f) => ({ ...f, [k]: v }));
     setErrors((e) => ({ ...e, [k]: undefined }));
   };
 
-  const save = async (e) => {
+  const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const errs = {};
+    const errs: Partial<Record<keyof ProfileForm, string>> = {};
     if (form.full_name.trim().length < 2) errs.full_name = 'Enter your full name';
     if (form.phone && !/^\+?[0-9 ]{9,15}$/.test(form.phone.trim())) errs.phone = 'Enter a valid phone number, e.g. +250788123456';
     setErrors(errs);
@@ -92,13 +121,13 @@ const UserProfile = ({ user: initialUser, onUpdate }) => {
       onUpdate?.(updated);
       toast.success('Profile updated');
     } catch (err) {
-      toast.error(err?.message || 'Failed to update profile');
+      toast.error((err as Error | null)?.message || 'Failed to update profile');
     } finally {
       setSaving(false);
     }
   };
 
-  const savePicture = async (url) => {
+  const savePicture = async (url: string | null) => {
     const updated = await updateProfile({ profile: { picture: url || null } });
     fill(updated);
     onUpdate?.(updated);
@@ -106,7 +135,7 @@ const UserProfile = ({ user: initialUser, onUpdate }) => {
     toast.success(url ? 'Profile picture updated' : 'Profile picture removed');
   };
 
-  const savePassword = async (e) => {
+  const savePassword = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setPwError('');
     if (!pw.currentPassword || !pw.newPassword) return setPwError('Fill in your current and new password');
@@ -118,14 +147,14 @@ const UserProfile = ({ user: initialUser, onUpdate }) => {
       setPw({ currentPassword: '', newPassword: '', confirmPassword: '' });
       toast.success('Password changed');
     } catch (err) {
-      setPwError(err?.message || 'Failed to change password');
+      setPwError((err as Error | null)?.message || 'Failed to change password');
     } finally {
       setPwSaving(false);
     }
     return undefined;
   };
 
-  const err = (k) => errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>;
+  const err = (k: keyof ProfileForm) => errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>;
 
   return (
     <Page>
@@ -138,15 +167,15 @@ const UserProfile = ({ user: initialUser, onUpdate }) => {
         <div className="grid gap-6 lg:grid-cols-3">
           <Card>
             <div className="flex flex-col items-center gap-3 text-center">
-              <ProfilePictureUploader currentPicture={user?.profile?.picture} name={user?.full_name} onUpload={savePicture} onDelete={() => savePicture(null)} />
+              <ProfilePictureUploader currentPicture={profileOf(user)?.picture} name={user?.full_name} onUpload={savePicture} onDelete={() => savePicture(null)} />
               <div>
                 <p className="text-lg font-semibold text-slate-900">{user?.full_name || '—'}</p>
-                <Badge tone="brand">{ROLE_LABELS[user?.role] || user?.role}</Badge>
+                <Badge tone="brand">{ROLE_LABELS[user?.role ?? ''] || user?.role}</Badge>
               </div>
               <dl className="w-full space-y-2 border-t border-slate-100 pt-3 text-left text-sm text-slate-700">
                 <div className="flex items-center gap-2"><Mail className="h-4 w-4 text-slate-400" /> <span className="truncate">{user?.email}</span></div>
                 <div className="flex items-center gap-2"><Phone className="h-4 w-4 text-slate-400" /> {user?.phone || '—'}</div>
-                <div className="flex items-center gap-2"><MapPin className="h-4 w-4 text-slate-400" /> {[user?.profile?.district, user?.profile?.province].filter(Boolean).join(', ') || '—'}</div>
+                <div className="flex items-center gap-2"><MapPin className="h-4 w-4 text-slate-400" /> {[profileOf(user)?.district, profileOf(user)?.province].filter(Boolean).join(', ') || '—'}</div>
                 <div className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-slate-400" /> <span className="capitalize">{user?.status || '—'}</span></div>
               </dl>
             </div>
@@ -167,7 +196,7 @@ const UserProfile = ({ user: initialUser, onUpdate }) => {
                   <input className={`${inputClass} bg-slate-50`} value={user?.email || ''} readOnly />
                 </Field>
                 <Field label="Role">
-                  <input className={`${inputClass} bg-slate-50`} value={ROLE_LABELS[user?.role] || user?.role || ''} readOnly />
+                  <input className={`${inputClass} bg-slate-50`} value={ROLE_LABELS[user?.role ?? ''] || user?.role || ''} readOnly />
                 </Field>
                 <Field label="Province">
                   <input className={inputClass} value={form.province} onChange={(e) => set('province', e.target.value)} />

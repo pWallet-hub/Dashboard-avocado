@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { User, Pencil, Phone, Mail, MapPin, Trees, HandHelping } from 'lucide-react';
-import { getFarmerInformation, updateFarmerInformation } from '../../services/farmer-information';
+import {
+  getFarmerInformation, updateFarmerInformation,
+  type FarmerInformation, type FarmerProfile, type FarmerProfileUpdate, type FarmerUserInfo,
+} from '../../services/farmer-information';
+import type { ApiError } from '../../services/apiClient';
 import { updateProfile } from '../../services/authService';
 import { useToast } from '../Ui/Toast';
 import { Page, PageHeader, Card, Badge, Button, Field, inputClass, ErrorState, Spinner, Dialog, Tabs } from '../Ui/kit';
@@ -8,50 +12,68 @@ import ProfilePictureUploader from './ProfilePictureUploader';
 import LocationPicker from '../Location/LocationPicker';
 import { Link } from 'react-router-dom';
 import { CardFront } from './MembershipCard';
-import { getMyCard } from '../../services/membershipService';
+import { getMyCard, type FarmerCard } from '../../services/membershipService';
 
 const AVOCADO_TYPES = ['Hass', 'Fuerte', 'Bacon', 'Zutano', 'Mixed'];
 const ASSISTANCE = ['irrigation', 'fertilizers', 'fertilizer', 'pesticide', 'training', 'equipment', 'seedlings', 'pest_control'];
 
-const INT_FIELDS = ['age', 'farm_age', 'tree_count'];
-const FLOAT_FIELDS = ['farm_size', 'mixed_percentage'];
+type NumKey = 'age' | 'farm_age' | 'tree_count' | 'farm_size' | 'mixed_percentage';
+const INT_FIELDS: NumKey[] = ['age', 'farm_age', 'tree_count'];
+const FLOAT_FIELDS: NumKey[] = ['farm_size', 'mixed_percentage'];
 const PROFILE_FIELDS = [
   'age', 'id_number', 'gender', 'marital_status', 'education_level',
   'province', 'district', 'sector', 'cell', 'village',
   'farm_age', 'planted', 'avocado_type', 'mixed_percentage', 'farm_size', 'tree_count', 'upi_number',
   'farm_province', 'farm_district', 'farm_sector', 'farm_cell', 'farm_village', 'assistance',
-];
+] as const;
 
-const toForm = (user, fp) => {
-  const f = { full_name: user?.full_name || '', phone: user?.phone || '' };
+type ProfileFieldKey = (typeof PROFILE_FIELDS)[number];
+type TextKey = Exclude<ProfileFieldKey, NumKey | 'assistance'>;
+
+/** Edit form: numbers stay as loaded until the user types (then strings); '' means empty. */
+type ProfileForm = { full_name: string; phone: string; assistance: string[] } & Record<NumKey, number | string> & Record<TextKey, string>;
+type ScalarKey = Exclude<keyof ProfileForm, 'assistance'>;
+type FormErrors = Partial<Record<keyof ProfileForm, string>>;
+type EditTab = 'personal' | 'location' | 'farm';
+
+
+const toForm = (user: FarmerUserInfo | undefined, fp: Partial<FarmerProfile>): ProfileForm => {
+  const f: Record<string, unknown> = { full_name: user?.full_name || '', phone: user?.phone || '' };
   PROFILE_FIELDS.forEach((k) => {
     f[k] = k === 'assistance' ? fp?.assistance || [] : fp?.[k] ?? '';
   });
-  return f;
+  return f as ProfileForm;
 };
 
-const Row = ({ label, value }) => (
+const Row = ({ label, value }: { label: string; value: ReactNode }) => (
   <div className="flex justify-between gap-4 py-2 text-sm">
     <dt className="text-slate-500">{label}</dt>
     <dd className="text-right font-medium text-slate-900">{value === '' || value === null || value === undefined ? '—' : value}</dd>
   </div>
 );
 
-const join = (...parts) => parts.filter(Boolean).join(', ');
+const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(', ');
 
 /**
  * Farmer profile page: view + edit personal, location and farm details, and the
  * profile picture. Used by /dashboard/farmer/profile.
  */
-export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
+export interface FarmerProfileCardProps {
+  /** Called after the profile was saved. */
+  onUpdate?: () => void;
+  showEditButton?: boolean;
+}
+
+export default function FarmerProfileCard({ onUpdate, showEditButton = true }: FarmerProfileCardProps) {
   const toast = useToast();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<FarmerInformation | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState('personal');
-  const [form, setForm] = useState({});
-  const [errors, setErrors] = useState({});
+  const [tab, setTab] = useState<EditTab>('personal');
+  // Filled by openEdit() before the dialog (the only reader) opens.
+  const [form, setForm] = useState<ProfileForm>({} as ProfileForm);
+  const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -59,9 +81,10 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
     setError(null);
     try {
       const res = await getFarmerInformation();
-      setData(res?.data || res);
+      // Falls back to the body itself in case it arrives without the { data } envelope.
+      setData(res?.data || (res as unknown as FarmerInformation));
     } catch (e) {
-      setError(e?.message || 'Failed to load your profile');
+      setError((e as Error | null)?.message || 'Failed to load your profile');
     } finally {
       setLoading(false);
     }
@@ -72,7 +95,7 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
   }, [load]);
 
   const user = data?.user_info;
-  const fp = data?.farmer_profile || {};
+  const fp: Partial<FarmerProfile> = data?.farmer_profile || {};
 
   const openEdit = () => {
     setForm(toForm(user, fp));
@@ -81,13 +104,13 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
     setEditing(true);
   };
 
-  const set = (k, v) => {
+  const set = <K extends keyof ProfileForm>(k: K, v: ProfileForm[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
     setErrors((e) => ({ ...e, [k]: undefined }));
   };
 
   const validate = () => {
-    const e = {};
+    const e: FormErrors = {};
     if (!form.full_name.trim() || form.full_name.trim().length < 2) e.full_name = 'Enter your full name';
     if (form.phone && !/^\+?[0-9 ]{10,15}$/.test(form.phone.trim())) e.phone = 'Enter a valid phone number, e.g. +250788123456';
     INT_FIELDS.concat(FLOAT_FIELDS).forEach((k) => {
@@ -96,7 +119,7 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
     if (form.mixed_percentage !== '' && Number(form.mixed_percentage) > 100) e.mixed_percentage = 'Must be between 0 and 100';
     setErrors(e);
     if (Object.keys(e).length) {
-      const first = Object.keys(e)[0];
+      const first = Object.keys(e)[0] as keyof ProfileForm;
       setTab(['full_name', 'phone', 'age', 'id_number'].includes(first) ? 'personal' : ['farm_size', 'tree_count', 'farm_age', 'mixed_percentage'].includes(first) ? 'farm' : tab);
     }
     return Object.keys(e).length === 0;
@@ -106,13 +129,13 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
     if (!validate()) return;
     setSaving(true);
     try {
-      const payload = {};
+      const payload: Record<string, unknown> = {};
       PROFILE_FIELDS.forEach((k) => {
         const v = form[k];
         if (k === 'assistance') payload[k] = v;
         else if (v === '' || v === null || v === undefined) payload[k] = null;
-        else if (INT_FIELDS.includes(k)) payload[k] = parseInt(v, 10);
-        else if (FLOAT_FIELDS.includes(k)) payload[k] = parseFloat(v);
+        else if ((INT_FIELDS as string[]).includes(k)) payload[k] = parseInt(String(v), 10);
+        else if ((FLOAT_FIELDS as string[]).includes(k)) payload[k] = parseFloat(String(v));
         else payload[k] = typeof v === 'string' ? v.trim() : v;
       });
       const accountChanged = form.full_name.trim() !== (user?.full_name || '') || form.phone.trim() !== (user?.phone || '');
@@ -120,19 +143,20 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
         const updatedUser = await updateProfile({ full_name: form.full_name.trim(), ...(form.phone.trim() ? { phone: form.phone.trim() } : {}) });
         if (updatedUser?.email) localStorage.setItem('username', updatedUser.email);
       }
-      await updateFarmerInformation(payload);
+      await updateFarmerInformation(payload as FarmerProfileUpdate);
       toast.success('Profile updated');
       setEditing(false);
       await load();
       onUpdate?.();
     } catch (e) {
-      toast.error(e?.response?.data?.message || e?.message || 'Failed to update profile');
+      const err = e as ApiError | null;
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to update profile');
     } finally {
       setSaving(false);
     }
   };
 
-  const savePicture = async (url) => {
+  const savePicture = async (url: string | null) => {
     await updateFarmerInformation({ image: url });
     const key = localStorage.getItem('username') || user?.email;
     try {
@@ -143,17 +167,18 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
     } catch {
       /* storage full / blocked — the server copy is what matters */
     }
-    setData((d) => ({ ...d, farmer_profile: { ...(d?.farmer_profile || {}), image: url } }));
+    // The uploader only renders once data is loaded, so d is never null here.
+    setData((d) => (d ? { ...d, farmer_profile: { ...(d?.farmer_profile || {}), image: url } } : d));
     toast.success(url ? 'Profile picture updated' : 'Profile picture removed');
   };
 
-  const input = (k, props = {}) => (
+  const input = (k: ScalarKey, props: InputHTMLAttributes<HTMLInputElement> = {}) => (
     <>
       <input className={inputClass} value={form[k] ?? ''} onChange={(e) => set(k, e.target.value)} {...props} />
       {errors[k] && <span className="mt-1 block text-xs text-rose-600">{errors[k]}</span>}
     </>
   );
-  const select = (k, options, placeholder = 'Select') => (
+  const select = (k: TextKey, options: string[], placeholder = 'Select') => (
     <select className={inputClass} value={form[k] ?? ''} onChange={(e) => set(k, e.target.value)}>
       <option value="">{placeholder}</option>
       {options.map((o) => <option key={o} value={o}>{o}</option>)}
@@ -329,7 +354,7 @@ export default function FarmerProfileCard({ onUpdate, showEditButton = true }) {
 
 /** The farmer's real membership card, linking to the full card page. */
 function CardPreview() {
-  const [card, setCard] = useState(null);
+  const [card, setCard] = useState<FarmerCard | false | null>(null);
   useEffect(() => {
     getMyCard().then(setCard).catch(() => setCard(false));
   }, []);

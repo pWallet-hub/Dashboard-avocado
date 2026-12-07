@@ -1,20 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { FileText, Download, Eye, PenTool, UploadCloud, RefreshCw, Eraser } from 'lucide-react';
-import { listDocuments, getDocument, downloadDocument, attachSignature, uploadNotarizedCopy } from '../../services/documentsService';
+import {
+  listDocuments, getDocument, downloadDocument, attachSignature, uploadNotarizedCopy,
+  type DocumentRecord, type DocumentStatus, type DocumentType,
+} from '../../services/documentsService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import {
-  Page, PageHeader, Card, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Tabs,
+  Page, PageHeader, Card, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Tabs, type TabItem, type Tone,
 } from '../../components/Ui/kit';
 
-const TYPE_LABEL = {
+const TYPE_LABEL: Record<DocumentType, string> = {
   profile_card: 'Profile card',
   contract: 'Contract',
   ipm_form: 'IPM form',
   notarized_upload: 'Notarized upload',
   other: 'Other',
 };
-const TYPE_FILTERS = [{ id: '', label: 'All' }, ...Object.entries(TYPE_LABEL).slice(0, 3).map(([id, label]) => ({ id, label }))];
-const STATUS = {
+const TYPE_FILTERS: TabItem[] = [{ id: '', label: 'All' }, ...Object.entries(TYPE_LABEL).slice(0, 3).map(([id, label]) => ({ id, label }))];
+const STATUS: Record<DocumentStatus, { label: string; tone: Tone }> = {
   generated: { label: 'Generated', tone: 'slate' },
   pending_notarization: { label: 'Pending review', tone: 'amber' },
   notarized: { label: 'Notarized', tone: 'brand' },
@@ -22,15 +26,15 @@ const STATUS = {
 };
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 const MAX_BYTES = 5 * 1024 * 1024;
-const EXT = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+const EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
-const fmtDate = (v) => {
+const fmtDate = (v: string | null | undefined) => {
   if (!v) return '—';
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 };
-const fileName = (doc) => `${doc.type || 'document'}-v${doc.version || 1}.${EXT[doc.mimetype] || 'pdf'}`;
-const checkFile = (file, imagesOnly = false) => {
+const fileName = (doc: DocumentRecord) => `${doc.type || 'document'}-v${doc.version || 1}.${EXT[doc.mimetype] || 'pdf'}`;
+const checkFile = (file: File | null, imagesOnly = false) => {
   if (!file) return 'Please choose a file';
   const types = imagesOnly ? ALLOWED_TYPES.filter((t) => t.startsWith('image/')) : ALLOWED_TYPES;
   if (!types.includes(file.type)) return imagesOnly ? 'Use a PNG, JPEG or WEBP image' : 'Use a PDF, PNG, JPEG or WEBP file';
@@ -39,21 +43,28 @@ const checkFile = (file, imagesOnly = false) => {
 };
 
 /** Minimal pointer-driven signature pad. Exposes the drawing via onChange(hasInk). */
-function SignaturePad({ canvasRef, onChange }) {
+interface SignaturePadProps {
+  canvasRef: RefObject<HTMLCanvasElement>;
+  onChange: (hasInk: boolean) => void;
+}
+
+function SignaturePad({ canvasRef, onChange }: SignaturePadProps) {
   const drawing = useRef(false);
   useEffect(() => {
     const c = canvasRef.current;
+    if (!c) return; // mounted: the canvas below holds this ref
     const ratio = window.devicePixelRatio || 1;
     c.width = c.offsetWidth * ratio;
     c.height = c.offsetHeight * ratio;
     const ctx = c.getContext('2d');
+    if (!ctx) return;
     ctx.scale(ratio, ratio);
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.strokeStyle = '#0f172a';
   }, [canvasRef]);
-  const pos = (e) => {
-    const r = canvasRef.current.getBoundingClientRect();
+  const pos = (e: PointerEvent<HTMLCanvasElement>): [number, number] => {
+    const r = e.currentTarget.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   };
   return (
@@ -64,13 +75,15 @@ function SignaturePad({ canvasRef, onChange }) {
       onPointerDown={(e) => {
         drawing.current = true;
         e.currentTarget.setPointerCapture(e.pointerId);
-        const ctx = canvasRef.current.getContext('2d');
+        const ctx = e.currentTarget.getContext('2d');
+        if (!ctx) return;
         ctx.beginPath();
         ctx.moveTo(...pos(e));
       }}
       onPointerMove={(e) => {
         if (!drawing.current) return;
-        const ctx = canvasRef.current.getContext('2d');
+        const ctx = e.currentTarget.getContext('2d');
+        if (!ctx) return;
         ctx.lineTo(...pos(e));
         ctx.stroke();
         onChange(true);
@@ -81,19 +94,33 @@ function SignaturePad({ canvasRef, onChange }) {
   );
 }
 
+type SignMode = 'draw' | 'upload';
+
+interface SigningState {
+  doc: DocumentRecord;
+  mode: SignMode;
+  file: File | null;
+  hasInk: boolean;
+}
+
+interface NotarizingState {
+  doc: DocumentRecord;
+  file: File | null;
+}
+
 export default function Documents() {
   const toast = useToast();
-  const [docs, setDocs] = useState([]);
+  const [docs, setDocs] = useState<DocumentRecord[]>([]);
   const [type, setType] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [rowBusy, setRowBusy] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
 
-  const [viewing, setViewing] = useState(null);
-  const [signing, setSigning] = useState(null); // { doc, mode: 'draw'|'upload', file, hasInk }
-  const [notarizing, setNotarizing] = useState(null); // { doc, file }
+  const [viewing, setViewing] = useState<DocumentRecord | null>(null);
+  const [signing, setSigning] = useState<SigningState | null>(null);
+  const [notarizing, setNotarizing] = useState<NotarizingState | null>(null);
   const [busy, setBusy] = useState(false);
-  const padRef = useRef(null);
+  const padRef = useRef<HTMLCanvasElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -101,7 +128,7 @@ export default function Documents() {
     try {
       setDocs(await listDocuments(type ? { type } : {}));
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
     } finally {
       setLoading(false);
     }
@@ -109,39 +136,42 @@ export default function Documents() {
 
   useEffect(() => { load(); }, [load]);
 
-  const view = async (doc) => {
+  const view = async (doc: DocumentRecord) => {
     setRowBusy(doc.id);
     try {
       setViewing(await getDocument(doc.id));
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setRowBusy(null);
     }
   };
 
-  const download = async (doc) => {
+  const download = async (doc: DocumentRecord) => {
     setRowBusy(doc.id);
     try {
       await downloadDocument(doc.id, fileName(doc));
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setRowBusy(null);
     }
   };
 
-  const submitSignature = async (e) => {
+  const submitSignature = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!signing) return;
     let file = signing.file;
     if (signing.mode === 'draw') {
       if (!signing.hasInk) return toast.error('Please draw your signature first');
-      const blob = await new Promise((resolve) => padRef.current.toBlob(resolve, 'image/png'));
-      file = new File([blob], 'signature.png', { type: 'image/png' });
+      const blob = await new Promise<Blob | null>((resolve) => padRef.current?.toBlob(resolve, 'image/png'));
+      // toBlob only yields null for an empty (0×0) canvas; the pad always has a size here.
+      file = new File([blob as Blob], 'signature.png', { type: 'image/png' });
     } else {
       const problem = checkFile(file, true);
       if (problem) return toast.error(problem);
     }
+    if (!file) return; // checkFile already rejected a missing file
     setBusy(true);
     try {
       await attachSignature(signing.doc.id, file);
@@ -149,16 +179,18 @@ export default function Documents() {
       setSigning(null);
       load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const submitNotarized = async (e) => {
+  const submitNotarized = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!notarizing) return;
     const problem = checkFile(notarizing.file);
     if (problem) return toast.error(problem);
+    if (!notarizing.file) return; // checkFile already rejected a missing file
     setBusy(true);
     try {
       await uploadNotarizedCopy(notarizing.doc.id, notarizing.file);
@@ -166,7 +198,7 @@ export default function Documents() {
       setNotarizing(null);
       load();
     } catch (err) {
-      toast.error(err.message);
+      toast.error((err as ApiError).message);
     } finally {
       setBusy(false);
     }
@@ -174,8 +206,8 @@ export default function Documents() {
 
   const clearPad = () => {
     const c = padRef.current;
-    c?.getContext('2d').clearRect(0, 0, c.width, c.height);
-    setSigning((s) => ({ ...s, hasInk: false }));
+    c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+    setSigning((s) => s && { ...s, hasInk: false });
   };
 
   return (
@@ -245,14 +277,14 @@ export default function Documents() {
           footer={<Button icon={Download} onClick={() => download(viewing)}>Download</Button>}
         >
           <dl className="space-y-3 text-sm">
-            {[
-              ['Status', <Badge key="s" tone={(STATUS[viewing.status] || {}).tone}>{(STATUS[viewing.status] || {}).label || viewing.status}</Badge>],
+            {([
+              ['Status', <Badge key="s" tone={STATUS[viewing.status]?.tone}>{STATUS[viewing.status]?.label || viewing.status}</Badge>],
               ['Signed', viewing.signature_id ? 'Yes' : 'No'],
               ['File type', viewing.mimetype || '—'],
               ['Created', fmtDate(viewing.created_at)],
               ['Last updated', fmtDate(viewing.updated_at)],
               ...(viewing.rejection_reason ? [['Rejection reason', viewing.rejection_reason]] : []),
-            ].map(([k, v]) => (
+            ] as [string, ReactNode][]).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-4">
                 <dt className="font-medium text-slate-500">{k}</dt>
                 <dd className="text-right text-slate-900">{v}</dd>
@@ -276,13 +308,13 @@ export default function Documents() {
         >
           <form id="sign-form" onSubmit={submitSignature} className="space-y-4">
             <Tabs
-              tabs={[{ id: 'draw', label: 'Draw' }, { id: 'upload', label: 'Upload image' }]}
+              tabs={[{ id: 'draw' as SignMode, label: 'Draw' }, { id: 'upload' as SignMode, label: 'Upload image' }]}
               value={signing.mode}
               onChange={(mode) => setSigning({ ...signing, mode, hasInk: false })}
             />
             {signing.mode === 'draw' ? (
               <div className="space-y-2">
-                <SignaturePad canvasRef={padRef} onChange={(hasInk) => setSigning((s) => (s.hasInk === hasInk ? s : { ...s, hasInk }))} />
+                <SignaturePad canvasRef={padRef} onChange={(hasInk) => setSigning((s) => (!s || s.hasInk === hasInk ? s : { ...s, hasInk }))} />
                 <div className="flex items-center justify-between text-xs text-slate-500">
                   <span>Sign with your finger or mouse.</span>
                   <Button size="sm" variant="ghost" icon={Eraser} onClick={clearPad}>Clear</Button>

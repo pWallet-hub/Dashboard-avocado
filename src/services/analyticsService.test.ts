@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import * as analyticsService from './analyticsService';
 import apiClient from './apiClient';
 
@@ -7,9 +7,12 @@ vi.mock('./apiClient', () => {
   const mockApiClient = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };
   return {
     default: mockApiClient,
-    extractData: (response) => response.data.data,
+    extractData: (response: { data: { data: unknown } }) => response.data.data,
   };
 });
+
+// The mocked client: plain vi.fn()s, so tests can resolve them with partial responses.
+const api = apiClient as unknown as { get: Mock; post: Mock; put: Mock; delete: Mock };
 
 describe('Analytics Service', () => {
   beforeEach(() => {
@@ -34,7 +37,7 @@ describe('Analytics Service', () => {
       };
 
       // Mock the apiClient.get method
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       // Call the function
       const result = await analyticsService.getDashboardStatistics();
@@ -58,7 +61,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const result = await analyticsService.getSalesAnalytics();
 
@@ -78,7 +81,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const options = {
         start_date: '2023-01-01',
@@ -110,7 +113,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const result = await analyticsService.getProductAnalytics();
 
@@ -130,7 +133,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const options = {
         start_date: '2023-01-01',
@@ -162,7 +165,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const result = await analyticsService.getUserAnalytics();
 
@@ -182,7 +185,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const options = {
         start_date: '2023-01-01',
@@ -213,7 +216,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const result = await analyticsService.getMonthlyOrderTrends();
 
@@ -232,7 +235,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const options = {
         start_date: '2023-01-01',
@@ -263,7 +266,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const result = await analyticsService.getRegionalAnalytics();
 
@@ -284,7 +287,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const result = await analyticsService.getAgentAnalytics();
 
@@ -305,7 +308,7 @@ describe('Analytics Service', () => {
         },
       };
 
-      apiClient.get.mockResolvedValue(mockResponse);
+      api.get.mockResolvedValue(mockResponse);
 
       const result = await analyticsService.getFarmerAnalytics();
 

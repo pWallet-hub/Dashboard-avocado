@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { AxiosResponse } from 'axios';
 import * as land from './landService';
 import * as surveys from './surveysService';
 import apiClient from './apiClient';
@@ -7,8 +8,13 @@ import { ringToGeoJson, geoJsonToRing, areaSqm } from '../components/Map/ParcelE
 
 vi.mock('./apiClient', () => {
   const mockApiClient = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };
-  return { default: mockApiClient, extractData: (response) => response.data.data };
+  return { default: mockApiClient, extractData: (response: { data: { data: unknown } }) => response.data.data };
 });
+
+const get = vi.mocked(apiClient.get);
+const post = vi.mocked(apiClient.post);
+/** A resolved API call: only `data` is read by the services. */
+const ok = (data: unknown) => ({ data: { success: true, data } }) as AxiosResponse;
 
 describe('land / UPI helpers', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -23,19 +29,19 @@ describe('land / UPI helpers', () => {
 
   it('does not call the API for a malformed UPI', async () => {
     await expect(land.checkUpi('abc')).rejects.toThrow(/format/);
-    expect(apiClient.get).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
   });
 
   it('sends the UPI as a query parameter (it contains slashes)', async () => {
-    apiClient.get.mockResolvedValue({ data: { success: true, data: { valid: true } } });
+    get.mockResolvedValue(ok({ valid: true }));
     await land.checkUpi(' 5/01/02/03/1234 ');
-    expect(apiClient.get).toHaveBeenCalledWith('/land/upi', { params: { upi: '5/01/02/03/1234' } });
+    expect(get).toHaveBeenCalledWith('/land/upi', { params: { upi: '5/01/02/03/1234' } });
   });
 
   it('drops empty map filters', async () => {
-    apiClient.get.mockResolvedValue({ data: { success: true, data: { features: [] } } });
+    get.mockResolvedValue(ok({ features: [] }));
     await land.getFarmMap({ district: 'Gatsibo', province: '', boundaries: 'true' });
-    expect(apiClient.get).toHaveBeenCalledWith('/map/farms', { params: { district: 'Gatsibo', boundaries: 'true' } });
+    expect(get).toHaveBeenCalledWith('/map/farms', { params: { district: 'Gatsibo', boundaries: 'true' } });
   });
 
   it('formats areas in hectares', () => {
@@ -48,8 +54,8 @@ describe('parcel geometry', () => {
   const ring = [[-2, 30], [-2, 30.000898], [-1.999102, 30.000898], [-1.999102, 30]];
   it('round-trips editor rings and GeoJSON (closed, lng/lat order)', () => {
     const gj = ringToGeoJson(ring);
-    expect(gj.coordinates[0]).toHaveLength(5);
-    expect(gj.coordinates[0][0]).toEqual([30, -2]);
+    expect(gj?.coordinates[0]).toHaveLength(5);
+    expect(gj?.coordinates[0][0]).toEqual([30, -2]);
     expect(geoJsonToRing(gj)).toEqual(ring);
     expect(ringToGeoJson(ring.slice(0, 2))).toBeNull();
   });
@@ -72,13 +78,13 @@ describe('survey import service', () => {
   beforeEach(() => vi.clearAllMocks());
   it('rejects non-spreadsheet files before uploading', async () => {
     await expect(surveys.previewSurveyImport(new File(['x'], 'notes.txt'))).rejects.toThrow(/xlsx/);
-    expect(apiClient.post).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
   });
   it('uploads as multipart form data', async () => {
-    apiClient.post.mockResolvedValue({ data: { success: true, data: { batch_id: 'b1' } } });
+    post.mockResolvedValue(ok({ batch_id: 'b1' }));
     const res = await surveys.previewSurveyImport(new File(['x'], 'survey.xlsx'));
     expect(res.batch_id).toBe('b1');
-    const [url, body] = apiClient.post.mock.calls[0];
+    const [url, body] = post.mock.calls[0];
     expect(url).toBe('/surveys/import/preview');
     expect(body).toBeInstanceOf(FormData);
   });

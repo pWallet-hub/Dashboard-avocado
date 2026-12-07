@@ -13,14 +13,47 @@ import {
   EyeOff,
   Smartphone,
   Mail,
-  Volume2
+  Volume2,
+  type LucideIcon
 } from 'lucide-react';
 
-const SettingsModal = ({ user, isOpen, onClose }) => {
-  const [activeTab, setActiveTab] = useState('account');
-  const [settings, setSettings] = useState(() => {
+/** Preferences kept in localStorage under `settings_<email>`. */
+export interface UserSettings {
+  language: string;
+  timezone: string;
+  theme: string;
+  fontSize: string;
+  compactMode: boolean;
+  emailNotifications: boolean;
+  pushNotifications: boolean;
+  soundEnabled: boolean;
+  marketingEmails: boolean;
+  orderUpdates: boolean;
+  systemAlerts: boolean;
+  profileVisibility: string;
+  showOnlineStatus: boolean;
+  dataCollection: boolean;
+  twoFactorAuth: boolean;
+  sessionTimeout: string;
+  loginAlerts: boolean;
+}
+
+type ToggleKey = { [K in keyof UserSettings]: UserSettings[K] extends boolean ? K : never }[keyof UserSettings];
+
+type SettingsTab = 'account' | 'appearance' | 'notifications' | 'privacy' | 'security';
+
+export interface SettingsModalProps {
+  user?: { email?: string | null } | null;
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+const SettingsModal = ({ user, isOpen, onClose }: SettingsModalProps) => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>('account');
+  const [settings, setSettings] = useState<UserSettings>(() => {
     const savedSettings = localStorage.getItem(`settings_${user?.email}`);
-    return savedSettings ? JSON.parse(savedSettings) : {
+    // Stored by handleSave below; trusted to have this shape.
+    return savedSettings ? (JSON.parse(savedSettings) as UserSettings) : {
       // Account Settings
       language: 'en',
       timezone: 'Africa/Kigali',
@@ -54,7 +87,7 @@ const SettingsModal = ({ user, isOpen, onClose }) => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  const handleSettingChange = (key, value) => {
+  const handleSettingChange = <K extends keyof UserSettings>(key: K, value: UserSettings[K]) => {
     setSettings(prev => ({
       ...prev,
       [key]: value
@@ -67,7 +100,7 @@ const SettingsModal = ({ user, isOpen, onClose }) => {
     alert('Settings saved successfully!');
   };
 
-  const tabs = [
+  const tabs: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
     { id: 'account', label: 'Account', icon: User },
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'notifications', label: 'Notifications', icon: Bell },
@@ -244,14 +277,14 @@ const SettingsModal = ({ user, isOpen, onClose }) => {
       <div>
         <h3 className="text-lg font-semibold text-gray-900 mb-4">Notification Preferences</h3>
         <div className="space-y-4">
-          {[
+          {([
             { key: 'emailNotifications', label: 'Email Notifications', desc: 'Receive notifications via email', icon: Mail },
             { key: 'pushNotifications', label: 'Push Notifications', desc: 'Receive browser notifications', icon: Smartphone },
             { key: 'soundEnabled', label: 'Sound Notifications', desc: 'Play sound for notifications', icon: Volume2 },
             { key: 'orderUpdates', label: 'Order Updates', desc: 'Notifications about order status changes', icon: Bell },
             { key: 'systemAlerts', label: 'System Alerts', desc: 'Important system notifications', icon: Bell },
             { key: 'marketingEmails', label: 'Marketing Emails', desc: 'Promotional and marketing content', icon: Mail }
-          ].map(({ key, label, desc, icon: Icon }) => (
+          ] satisfies { key: ToggleKey; label: string; desc: string; icon: LucideIcon }[]).map(({ key, label, desc, icon: Icon }) => (
             <div key={key} className="flex items-center justify-between py-2">
               <div className="flex items-center space-x-3">
                 <Icon className="w-5 h-5 text-gray-400" />

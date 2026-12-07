@@ -6,9 +6,14 @@ import { ArrowLeft } from 'lucide-react';
 import { BaseLayers } from './FarmMapView';
 import { Card, Button, Spinner, ErrorState, Table, Td, inputClass } from '../Ui/kit';
 import { RWANDA_CENTER } from '../../utils/rwanda';
-import { getBoundaries, getAreaStats } from '../../services/geographyService';
+import {
+  getBoundaries, getAreaStats, type AreaStats, type AreaStatsRow, type BoundaryCollection,
+} from '../../services/geographyService';
+import type { GeoJsonObject } from 'geojson';
 
-const METRICS = [
+type Metric = 'farmers' | 'farms' | 'trees' | 'hectares' | 'activated' | 'gps_elsewhere';
+
+const METRICS: { key: Metric; label: string }[] = [
   { key: 'farmers', label: 'Farmers' },
   { key: 'farms', label: 'Farms' },
   { key: 'trees', label: 'Avocado trees' },
@@ -18,7 +23,7 @@ const METRICS = [
 ];
 // Sequential green scale (light → dark), readable in both themes.
 /** Zoom to the shapes shown (all of Rwanda, or one district). */
-function FitTo({ data }) {
+function FitTo({ data }: { data: GeoJsonObject }) {
   const map = useMap();
   useEffect(() => {
     const b = L.geoJSON(data).getBounds();
@@ -33,11 +38,15 @@ const STEPS = ['#ecfdf5', '#bbf7d0', '#86efac', '#4ade80', '#16a34a', '#166534']
  * Official district (and, after a click, sector) boundaries shaded by a farm
  * metric. Answers "where are our farmers, trees and gaps?" at a glance.
  */
-export default function AreaMap({ height = 520 }) {
-  const [district, setDistrict] = useState(null);
-  const [metric, setMetric] = useState('farmers');
-  const [shapes, setShapes] = useState(null);
-  const [stats, setStats] = useState(null);
+export interface AreaMapProps {
+  height?: number | string;
+}
+
+export default function AreaMap({ height = 520 }: AreaMapProps) {
+  const [district, setDistrict] = useState<string | null>(null);
+  const [metric, setMetric] = useState<Metric>('farmers');
+  const [shapes, setShapes] = useState<BoundaryCollection | null>(null);
+  const [stats, setStats] = useState<AreaStats | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -46,16 +55,18 @@ export default function AreaMap({ height = 520 }) {
     setStats(null);
     setError('');
     const level = district ? 'sector' : 'district';
-    Promise.all([getBoundaries(level, { district }), getAreaStats({ level, district })])
+    // The service treats a missing and a null district alike (no district filter).
+    const d = district ?? undefined;
+    Promise.all([getBoundaries(level, { district: d }), getAreaStats({ level, district: d })])
       .then(([b, s]) => { if (alive) { setShapes(b); setStats(s); } })
-      .catch((e) => alive && setError(e.message));
+      .catch((e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; };
   }, [district]);
 
   const level = district ? 'sector' : 'district';
-  const byArea = useMemo(() => new Map((stats?.items || []).map((r) => [r.area.toLowerCase(), r])), [stats]);
+  const byArea = useMemo(() => new Map((stats?.items || []).map((r): [string, AreaStatsRow] => [r.area.toLowerCase(), r])), [stats]);
   const max = useMemo(() => Math.max(1, ...(stats?.items || []).map((r) => r[metric] || 0)), [stats, metric]);
-  const colour = (v) => (!v ? '#f8fafc' : STEPS[Math.min(STEPS.length - 1, Math.floor((v / max) * (STEPS.length - 1) + 0.5))]);
+  const colour = (v: number | undefined) => (!v ? '#f8fafc' : STEPS[Math.min(STEPS.length - 1, Math.floor((v / max) * (STEPS.length - 1) + 0.5))]);
   const label = METRICS.find((m) => m.key === metric)?.label;
 
   return (
@@ -65,7 +76,7 @@ export default function AreaMap({ height = 520 }) {
       actions={
         <div className="flex items-center gap-2">
           {district && <Button variant="secondary" size="sm" icon={ArrowLeft} onClick={() => setDistrict(null)}>All districts</Button>}
-          <select className={`${inputClass} w-56`} value={metric} onChange={(e) => setMetric(e.target.value)} aria-label="Shade the map by">
+          <select className={`${inputClass} w-56`} value={metric} onChange={(e) => setMetric(e.target.value as Metric)} aria-label="Shade the map by">
             {METRICS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
           </select>
         </div>
@@ -82,11 +93,11 @@ export default function AreaMap({ height = 520 }) {
                   key={`${level}-${district}-${metric}`}
                   data={shapes}
                   style={(f) => {
-                    const r = byArea.get(String(f.properties[level]).toLowerCase());
+                    const r = byArea.get(String(f?.properties[level]).toLowerCase());
                     return { color: '#334155', weight: 1, fillColor: colour(r?.[metric]), fillOpacity: 0.75 };
                   }}
                   onEachFeature={(f, layer) => {
-                    const name = f.properties[level];
+                    const name = f.properties[level] as string; // district / sector name
                     const r = byArea.get(String(name).toLowerCase());
                     layer.bindTooltip(
                       `<b>${name}</b><br/>${r ? `${r.farmers.toLocaleString()} farmers · ${r.farms.toLocaleString()} farms<br/>${r.trees.toLocaleString()} trees · ${r.hectares} ha<br/>${r.on_map} on the map · ${r.activated} activated` : 'No farms yet'}`,

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ClipboardCheck, ChevronRight, CheckCircle2 } from 'lucide-react';
-import { getMyProfileStatus } from '../../services/activationService';
+import { getMyProfileStatus, type ProfileItem, type ProfileStatus } from '../../services/activationService';
 
 /** Where the farmer fills in each missing item. */
-const WHERE = {
+const WHERE: Record<ProfileItem['section'], string> = {
   account: '/dashboard/farmer/profile',
   personal: '/dashboard/farmer/profile',
   farm: '/dashboard/farmer/my-farm',
@@ -16,12 +16,16 @@ const WHERE = {
  * an import: shows what is still missing and links to where to add it.
  * Renders nothing once the profile is complete (or if it cannot be loaded).
  */
-export default function ProfileCompletion({ compact = false }) {
-  const [status, setStatus] = useState(null);
+export interface ProfileCompletionProps {
+  compact?: boolean;
+}
+
+export default function ProfileCompletion({ compact = false }: ProfileCompletionProps) {
+  const [status, setStatus] = useState<ProfileStatus | null>(null);
 
   useEffect(() => {
     let alive = true;
-    getMyProfileStatus().then((s) => alive && setStatus(s)).catch(() => {});
+    getMyProfileStatus().then((s) => { if (alive) setStatus(s); }).catch(() => {});
     return () => { alive = false; };
   }, []);
 

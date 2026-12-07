@@ -2,21 +2,35 @@ import { useEffect, useState } from 'react';
 import { MapPinned, Plus, Trash2, Users } from 'lucide-react';
 import { Dialog, Button, Badge, Spinner } from '../Ui/kit';
 import LocationPicker from '../Location/LocationPicker';
-import { getAgentTerritory, setAgentTerritory } from '../../services/agent-information';
+import { getAgentTerritory, setAgentTerritory, type AgentTerritory, type TerritoryArea } from '../../services/agent-information';
 import { useToast } from '../Ui/Toast';
 import { describeArea } from '../../utils/rwandaLocations';
 
-const emptyArea = () => ({ province: '', district: '', sector: '', cell: '', village: '' });
+interface DraftArea {
+  province: string;
+  district: string;
+  sector: string;
+  cell: string;
+  village: string;
+}
+
+const emptyArea = (): DraftArea => ({ province: '', district: '', sector: '', cell: '', village: '' });
 
 /**
  * Admin: choose the area(s) a VBA serves. A VBA only sees and serves the
  * farmers inside these areas. An area can be a whole province, a district,
  * a sector, a cell or a single village.
  */
-export default function TerritoryDialog({ agent, onClose, onSaved }) {
+export interface TerritoryDialogProps {
+  agent: { id: string; full_name: string };
+  onClose: () => void;
+  onSaved?: (territory: AgentTerritory) => void;
+}
+
+export default function TerritoryDialog({ agent, onClose, onSaved }: TerritoryDialogProps) {
   const toast = useToast();
-  const [areas, setAreas] = useState(null);
-  const [covered, setCovered] = useState(null);
+  const [areas, setAreas] = useState<TerritoryArea[] | null>(null);
+  const [covered, setCovered] = useState<number | null>(null);
   const [draft, setDraft] = useState(emptyArea());
   const [saving, setSaving] = useState(false);
 
@@ -26,15 +40,15 @@ export default function TerritoryDialog({ agent, onClose, onSaved }) {
         setAreas(t.territory || []);
         setCovered(t.farmers_covered);
       })
-      .catch((e) => {
+      .catch((e: Error) => {
         toast.error(e.message);
         setAreas([]);
       });
   }, [agent.id, toast]);
 
   const add = () => {
-    if (!draft.province) return;
-    const area = Object.fromEntries(Object.entries(draft).filter(([, v]) => v));
+    if (!draft.province || !areas) return; // Add only shows once areas are loaded
+    const area: TerritoryArea = Object.fromEntries(Object.entries(draft).filter(([, v]) => v));
     if (!areas.some((a) => JSON.stringify(a) === JSON.stringify(area))) setAreas([...areas, area]);
     setDraft(emptyArea());
     setCovered(null);
@@ -43,12 +57,12 @@ export default function TerritoryDialog({ agent, onClose, onSaved }) {
   const save = async () => {
     setSaving(true);
     try {
-      const res = await setAgentTerritory(agent.id, areas);
+      const res = await setAgentTerritory(agent.id, areas ?? []); // Save is disabled while areas is null
       toast.success(`Area saved — ${res.farmers_covered} farmer${res.farmers_covered === 1 ? '' : 's'} covered`);
       onSaved?.(res);
       onClose();
     } catch (e) {
-      toast.error(e.message);
+      toast.error((e as Error).message);
     } finally {
       setSaving(false);
     }

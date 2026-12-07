@@ -1,25 +1,32 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Bug, ListChecks, ShieldAlert, Stethoscope, Activity, AlertTriangle } from 'lucide-react';
-import { getDiseaseStatistics, listDiseaseRegistryPage, listDiseaseOutbreaksPage } from '../../services/diseasesService';
-import { Page, PageHeader, StatGrid, StatCard, Tabs } from '../../components/Ui/kit';
+import {
+  getDiseaseStatistics, listDiseaseRegistryPage, listDiseaseOutbreaksPage,
+  type DiseaseOutbreak, type DiseaseRegistryEntry, type DiseaseStatistics,
+} from '../../services/diseasesService';
+import { Page, PageHeader, StatGrid, StatCard, Tabs, type TabItem } from '../../components/Ui/kit';
 import RegistryTab from './diseases/RegistryTab';
 import CasesTab from './diseases/CasesTab';
 import OutbreaksTab from './diseases/OutbreaksTab';
 
-const TABS = [
+type TabId = 'cases' | 'outbreaks' | 'registry';
+
+const TABS: TabItem<TabId>[] = [
   { id: 'cases', label: 'Cases', icon: Stethoscope },
   { id: 'outbreaks', label: 'Outbreaks', icon: ShieldAlert },
   { id: 'registry', label: 'Registry', icon: ListChecks },
 ];
 
-const sumCounts = (list = []) => list.reduce((n, x) => n + (x?.count || 0), 0);
-const countFor = (list = [], key, value) => list.find((x) => x?.[key] === value)?.count || 0;
+type CountRow = { count: number } & Record<string, unknown>;
+
+const sumCounts = (list: CountRow[] = []) => list.reduce((n, x) => n + (x?.count || 0), 0);
+const countFor = (list: CountRow[] = [], key: string, value: string) => list.find((x) => x?.[key] === value)?.count || 0;
 
 const Diseases = () => {
-  const [tab, setTab] = useState('cases');
-  const [stats, setStats] = useState(null);
-  const [diseases, setDiseases] = useState([]);
-  const [activeOutbreaks, setActiveOutbreaks] = useState([]);
+  const [tab, setTab] = useState<TabId>('cases');
+  const [stats, setStats] = useState<DiseaseStatistics | null>(null);
+  const [diseases, setDiseases] = useState<DiseaseRegistryEntry[]>([]);
+  const [activeOutbreaks, setActiveOutbreaks] = useState<DiseaseOutbreak[]>([]);
 
   // Page-wide data: headline statistics plus lookups used by the case/outbreak forms.
   const refresh = useCallback(() => {
@@ -35,7 +42,7 @@ const Diseases = () => {
   const byStatus = stats?.cases_by_status;
   const bySeverity = stats?.cases_by_severity;
   const top = stats?.top_diseases?.[0];
-  const show = (n) => (stats ? n.toLocaleString() : '—');
+  const show = (n: number) => (stats ? n.toLocaleString() : '—');
 
   return (
     <Page>

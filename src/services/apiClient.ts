@@ -1,4 +1,28 @@
-import axios from 'axios';
+import axios, { type AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
+
+/** A field-level validation message from the API (400/422). */
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
+/** The standard API envelope: { success, data, message, errors, meta }. */
+export interface ApiEnvelope<T = unknown> {
+  success: boolean;
+  data: T;
+  message?: string;
+  errors?: Array<FieldError | string>;
+  meta?: Record<string, unknown>;
+}
+
+/** Every rejected API call is an Error that still carries the HTTP response. */
+export interface ApiError extends Error {
+  response?: AxiosResponse<Partial<ApiEnvelope>>;
+  status?: number;
+  fields?: FieldError[];
+}
+
+type RetryConfig = InternalAxiosRequestConfig & { _retry?: boolean };
 
 // Determine the base URL based on environment
 const getBaseURL = () => {
@@ -16,10 +40,10 @@ const getBaseURL = () => {
 
 // Debug logging only in development — in production the console would expose
 // tokens and farmers' personal data to anyone with devtools open.
-const debug = (...args) => {
+const debug = (...args: unknown[]) => {
   if (import.meta.env.DEV) console.log(...args);
 };
-const debugError = (...args) => {
+const debugError = (...args: unknown[]) => {
   if (import.meta.env.DEV) console.error(...args);
 };
 
@@ -37,9 +61,9 @@ const apiClient = axios.create({
 
 // Track if we're already refreshing token to prevent multiple refresh requests
 let isRefreshing = false;
-let failedQueue = [];
+let failedQueue: Array<{ resolve: (token: string | null) => void; reject: (error: unknown) => void }> = [];
 
-const processQueue = (error, token = null) => {
+const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue.forEach(prom => {
     if (error) {
       prom.reject(error);
@@ -53,8 +77,8 @@ const processQueue = (error, token = null) => {
 
 // Helper: build an Error that still carries the original axios error.response
 // so downstream code (e.g. error.response?.data in usersService.js) keeps working.
-const rejectWithResponse = (message, originalError) => {
-  const err = new Error(message);
+const rejectWithResponse = (message: string, originalError: { response?: AxiosResponse }): Promise<never> => {
+  const err: ApiError = new Error(message);
   err.response = originalError.response;
   err.status = originalError.response?.status;
   return Promise.reject(err);
@@ -86,7 +110,7 @@ apiClient.interceptors.response.use(
     }
     return response;
   },
-  async (error) => {
+  async (error: AxiosError<Partial<ApiEnvelope> & { error?: string }>) => {
     debugError('❌ API Error:', {
       message: error.message,
       status: error.response?.status,
@@ -94,7 +118,7 @@ apiClient.interceptors.response.use(
       url: error.config?.url
     });
 
-    const originalRequest = error.config;
+    const originalRequest = error.config as RetryConfig;
     
     // Handle network errors
     if (!error.response) {
@@ -109,9 +133,9 @@ apiClient.interceptors.response.use(
     }
 
     // Handle token refresh for 401 errors (except for refresh token requests)
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       // Don't retry refresh token requests
-      if (originalRequest.url.includes('/auth/refresh')) {
+      if (originalRequest.url?.includes('/auth/refresh')) {
         // Clear tokens and redirect to login
         localStorage.removeItem('token');
         localStorage.removeItem('refreshToken');
@@ -121,7 +145,7 @@ apiClient.interceptors.response.use(
       
       if (isRefreshing) {
         // If already refreshing, add to queue
-        return new Promise(function(resolve, reject) {
+        return new Promise<string | null>(function(resolve, reject) {
           failedQueue.push({resolve, reject});
         }).then(token => {
           originalRequest.headers['Authorization'] = 'Bearer ' + token;
@@ -176,10 +200,11 @@ apiClient.interceptors.response.use(
     // Add specific handling for 400/422 validation errors
     if (error.response?.status === 400 || error.response?.status === 422) {
       const data = error.response?.data;
-      const details = data?.errors || data?.data?.errors;
+      const nested = data?.data as { errors?: unknown; message?: string } | undefined;
+      const details = data?.errors || nested?.errors;
       const detailMsg = Array.isArray(details) && details.length > 0
-        ? details.map(d => (typeof d === 'string' ? d : d.message || d.msg || JSON.stringify(d))).join('; ')
-        : (data?.message || data?.data?.message || 'Validation error. Please check your input data.');
+        ? details.map((d: string | { message?: string; msg?: string }) => (typeof d === 'string' ? d : d.message || d.msg || JSON.stringify(d))).join('; ')
+        : (data?.message || nested?.message || 'Validation error. Please check your input data.');
 
       return rejectWithResponse(detailMsg, error);
     }
@@ -217,8 +242,9 @@ apiClient.interceptors.response.use(
       return rejectWithResponse(error.response.data.message, error);
     }
     
-    if (error.response?.data?.data?.message) {
-      return rejectWithResponse(error.response.data.data.message, error);
+    const nestedMessage = (error.response?.data?.data as { message?: string } | undefined)?.message;
+    if (nestedMessage) {
+      return rejectWithResponse(nestedMessage, error);
     }
     
     return rejectWithResponse('An unexpected error occurred. Please try again.', error);
@@ -226,11 +252,12 @@ apiClient.interceptors.response.use(
 );
 
 // Helper function to extract data from standardized API response
-export const extractData = (response) => {
+// Callers name the payload type: extractData<Farm[]>(await apiClient.get('/farms')).
+export const extractData = <T = unknown>(response: AxiosResponse | undefined): T => {
   if (response && response.data && response.data.success) {
-    return response.data.data;
+    return response.data.data as T;
   }
-  return response;
+  return response as T;
 };
 
 export default apiClient;

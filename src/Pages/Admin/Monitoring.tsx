@@ -1,18 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Activity, HeartPulse, Cpu, Database, RefreshCw, MemoryStick, Clock, BarChart3 } from 'lucide-react';
-import { getMonitoringHealth, getSystemInfo, getUsageStats, getDatabaseStatus } from '../../services/monitoringService';
+import {
+  getMonitoringHealth, getSystemInfo, getUsageStats, getDatabaseStatus,
+  type DatabaseStatus, type MonitoringHealth, type SystemInfo, type UsagePeriod, type UsageStats,
+} from '../../services/monitoringService';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, EmptyState, ErrorState, Spinner, Tabs,
+  type TabItem,
 } from '../../components/Ui/kit';
 
-const PERIODS = [
+const PERIODS: TabItem<UsagePeriod>[] = [
   { id: '24h', label: 'Last 24h' },
   { id: '7d', label: '7 days' },
   { id: '30d', label: '30 days' },
 ];
-const LEVEL_TONES = { error: 'bg-rose-500', warn: 'bg-amber-500', info: 'bg-blue-500', http: 'bg-slate-400', debug: 'bg-slate-300' };
+const LEVEL_TONES: Record<string, string> = { error: 'bg-rose-500', warn: 'bg-amber-500', info: 'bg-blue-500', http: 'bg-slate-400', debug: 'bg-slate-300' };
 
-const formatUptime = (sec) => {
+const formatUptime = (sec: number | undefined) => {
   const s = Number(sec);
   if (!Number.isFinite(s)) return '—';
   const d = Math.floor(s / 86400);
@@ -20,11 +24,11 @@ const formatUptime = (sec) => {
   const m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(s % 60)}s`;
 };
-const mb = (v) => (v === undefined || v === null ? '—' : `${Number(v).toLocaleString()} MB`);
-const pct = (used, total) => (total ? Math.round((used / total) * 100) : 0);
+const mb = (v: number | null | undefined) => (v === undefined || v === null ? '—' : `${Number(v).toLocaleString()} MB`);
+const pct = (used: number | undefined, total: number | undefined) => (total ? Math.round((Number(used) / total) * 100) : 0);
 
 /** Label/value rows inside a card. */
-const InfoList = ({ rows }) => (
+const InfoList = ({ rows }: { rows: [string, ReactNode][] }) => (
   <dl className="divide-y divide-slate-100 text-sm">
     {rows.map(([label, value]) => (
       <div key={label} className="flex items-center justify-between gap-4 py-2">
@@ -35,7 +39,7 @@ const InfoList = ({ rows }) => (
   </dl>
 );
 
-const Meter = ({ label, used, total }) => {
+const Meter = ({ label, used, total }: { label: string; used: number | undefined; total: number | undefined }) => {
   const p = pct(used, total);
   return (
     <div>
@@ -51,17 +55,17 @@ const Meter = ({ label, used, total }) => {
 };
 
 const Monitoring = () => {
-  const [health, setHealth] = useState(null);
-  const [system, setSystem] = useState(null);
-  const [db, setDb] = useState(null);
+  const [health, setHealth] = useState<MonitoringHealth | null>(null);
+  const [system, setSystem] = useState<SystemInfo | null>(null);
+  const [db, setDb] = useState<DatabaseStatus | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [checkedAt, setCheckedAt] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [checkedAt, setCheckedAt] = useState<Date | null>(null);
 
-  const [period, setPeriod] = useState('24h');
-  const [usage, setUsage] = useState(null);
+  const [period, setPeriod] = useState<UsagePeriod>('24h');
+  const [usage, setUsage] = useState<UsageStats | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
-  const [usageError, setUsageError] = useState(null);
+  const [usageError, setUsageError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -70,7 +74,7 @@ const Monitoring = () => {
     setHealth(h.status === 'fulfilled' ? h.value : null);
     setSystem(s.status === 'fulfilled' ? s.value : null);
     setDb(d.status === 'fulfilled' ? d.value : null);
-    const failed = [h, s, d].filter((r) => r.status === 'rejected');
+    const failed = [h, s, d].filter((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed.length === 3) setError(failed[0].reason?.message || 'Failed to reach the API');
     setCheckedAt(new Date());
     setLoading(false);
@@ -82,7 +86,7 @@ const Monitoring = () => {
     try {
       setUsage(await getUsageStats(period));
     } catch (err) {
-      setUsageError(err.message || 'Failed to load usage');
+      setUsageError((err as Error).message || 'Failed to load usage');
     } finally {
       setUsageLoading(false);
     }

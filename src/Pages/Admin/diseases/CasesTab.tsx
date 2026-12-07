@@ -1,24 +1,57 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import { Plus, Pencil, Stethoscope } from 'lucide-react';
-import { listDiseaseCasesPage, reportDiseaseCase, updateDiseaseCase } from '../../../services/diseasesService';
-import { listFarmsPage } from '../../../services/farmsService';
+import {
+  listDiseaseCasesPage, reportDiseaseCase, updateDiseaseCase,
+  type DiseaseCase, type DiseaseCaseInput, type DiseaseCaseStatus, type DiseaseOutbreak, type DiseaseRegistryEntry, type DiseaseSeverity,
+} from '../../../services/diseasesService';
+import { listFarmsPage, type Farm, type Pagination as PageMeta } from '../../../services/farmsService';
+import type { ApiError } from '../../../services/apiClient';
 import { useToast } from '../../../components/Ui/Toast';
 import { Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination } from '../../../components/Ui/kit';
 import { SEVERITIES, CASE_STATUSES, SEVERITY_TONES, CASE_TONES, cap, fmtDate, clean } from './shared';
 
-const EMPTY_REPORT = { farm_id: '', disease_name: '', severity: 'low', affected_trees: '', symptoms: '', notes: '', outbreak_id: '' };
+interface ReportValues {
+  farm_id: string;
+  disease_name: string;
+  severity: DiseaseSeverity;
+  affected_trees: number | string;
+  symptoms: string;
+  notes: string;
+  outbreak_id: string;
+}
+
+interface UpdateValues {
+  status: DiseaseCaseStatus;
+  severity: DiseaseSeverity;
+  affected_trees: number | string;
+  treatment: string;
+  notes: string;
+}
+
+type CaseDialog = { mode: 'report'; values: ReportValues } | { mode: 'update'; item: DiseaseCase; values: UpdateValues };
+
+/** Any field of either form. */
+type FormValues = Partial<ReportValues & UpdateValues>;
+
+interface CasesTabProps {
+  diseases: DiseaseRegistryEntry[];
+  outbreaks: DiseaseOutbreak[];
+  onChanged?: () => void;
+}
+
+const EMPTY_REPORT: ReportValues = { farm_id: '', disease_name: '', severity: 'low', affected_trees: '', symptoms: '', notes: '', outbreak_id: '' };
 
 /** Disease cases reported on individual farms; admin can report and update them. */
-const CasesTab = ({ diseases, outbreaks, onChanged }) => {
+const CasesTab = ({ diseases, outbreaks, onChanged }: CasesTabProps) => {
   const toast = useToast();
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [rows, setRows] = useState<DiseaseCase[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageMeta>>({});
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState({ status: '', severity: '' });
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [farms, setFarms] = useState([]);
-  const [dialog, setDialog] = useState(null); // { mode: 'report' | 'update', item?, values }
+  const [error, setError] = useState<string | null>(null);
+  const [farms, setFarms] = useState<Farm[]>([]);
+  const [dialog, setDialog] = useState<CaseDialog | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -29,7 +62,7 @@ const CasesTab = ({ diseases, outbreaks, onChanged }) => {
       setRows(res.data);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
     } finally {
       setLoading(false);
     }
@@ -48,17 +81,19 @@ const CasesTab = ({ diseases, outbreaks, onChanged }) => {
     }
   };
 
-  const openUpdate = (c) =>
+  const openUpdate = (c: DiseaseCase) =>
     setDialog({
       mode: 'update',
       item: c,
       values: { status: c.status, severity: c.severity, affected_trees: c.affected_trees ?? '', treatment: c.treatment || '', notes: c.notes || '' },
     });
 
-  const setValue = (k, v) => setDialog((d) => ({ ...d, values: { ...d.values, [k]: v } }));
+  // Values come from inputs and selects (DOM boundary): the select options are the enum values.
+  const setValue = (k: keyof FormValues, v: string) => setDialog((d) => d && ({ ...d, values: { ...d.values, [k]: v } } as CaseDialog));
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!dialog) return;
     const v = dialog.values;
     if (v.affected_trees !== '' && (!Number.isInteger(Number(v.affected_trees)) || Number(v.affected_trees) < 0)) {
       return toast.error('Affected trees must be a whole number');
@@ -66,18 +101,20 @@ const CasesTab = ({ diseases, outbreaks, onChanged }) => {
     setBusy(true);
     try {
       if (dialog.mode === 'report') {
-        if (!v.farm_id || !v.disease_name.trim()) {
+        const r = dialog.values;
+        if (!r.farm_id || !r.disease_name.trim()) {
           setBusy(false);
           return toast.error('Farm and disease are required');
         }
-        const payload = clean(v);
+        const payload: DiseaseCaseInput = clean(r);
         if (payload.affected_trees !== undefined) payload.affected_trees = Number(payload.affected_trees);
         await reportDiseaseCase(payload);
         toast.success('Disease case reported');
       } else {
-        const payload = { status: v.status, severity: v.severity, treatment: v.treatment.trim(), notes: v.notes.trim() };
-        if (v.affected_trees !== '') payload.affected_trees = Number(v.affected_trees);
-        if (v.status === 'resolved' && dialog.item.status !== 'resolved') payload.resolved_date = new Date().toISOString();
+        const u = dialog.values;
+        const payload: DiseaseCaseInput = { status: u.status, severity: u.severity, treatment: u.treatment.trim(), notes: u.notes.trim() };
+        if (u.affected_trees !== '') payload.affected_trees = Number(u.affected_trees);
+        if (u.status === 'resolved' && dialog.item.status !== 'resolved') payload.resolved_date = new Date().toISOString();
         await updateDiseaseCase(dialog.item.id, payload);
         toast.success('Case updated');
       }
@@ -85,18 +122,19 @@ const CasesTab = ({ diseases, outbreaks, onChanged }) => {
       load();
       onChanged?.();
     } catch (err) {
-      toast.error(err.message || 'Failed to save case');
+      toast.error((err as ApiError).message || 'Failed to save case');
     } finally {
       setBusy(false);
     }
   };
 
-  const setFilter = (k, v) => {
+  const setFilter = (k: 'status' | 'severity', v: string) => {
     setFilters((f) => ({ ...f, [k]: v }));
     setPage(1);
   };
 
-  const v = dialog?.values;
+  // Only read while the dialog is open.
+  const v: FormValues = dialog?.values ?? {};
 
   return (
     <Card padded={false} title="Disease cases" subtitle="Cases reported on individual farms" actions={<Button icon={Plus} onClick={openReport}>Report case</Button>}>

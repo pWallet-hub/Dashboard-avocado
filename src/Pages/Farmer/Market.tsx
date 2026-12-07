@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ShoppingCart, ShoppingBag, Package, Search, Eye, Plus } from 'lucide-react';
-import { getAllProducts } from '../../services/productsService';
+import { getAllProducts, type PaginationMeta, type Product } from '../../services/productsService';
 import { addCartItem, getCart } from '../../services/cartService';
 import { useToast } from '../../components/Ui/Toast';
 import { Page, PageHeader, Card, Badge, Button, inputClass, EmptyState, ErrorState, Spinner, Pagination, Tabs } from '../../components/Ui/kit';
@@ -9,7 +9,13 @@ import { rwf, errMsg, SHOP_CATEGORIES, categoryLabel } from './farmerShared';
 
 const PAGE_SIZE = 12;
 
-const ProductCard = ({ product, onAdd, adding }) => {
+interface ProductCardProps {
+  product: Product;
+  onAdd: (product: Product) => void;
+  adding: boolean;
+}
+
+const ProductCard = ({ product, onAdd, adding }: ProductCardProps) => {
   const image = product.images?.[0];
   const inStock = product.status === 'available' && Number(product.quantity) > 0;
   return (
@@ -49,18 +55,23 @@ const ProductCard = ({ product, onAdd, adding }) => {
   );
 };
 
-export default function Market({ category: initialCategory = '' }) {
+interface MarketProps {
+  /** Shop category id (see SHOP_CATEGORIES); '' shows all products. */
+  category?: string;
+}
+
+export default function Market({ category: initialCategory = '' }: MarketProps) {
   const toast = useToast();
   const navigate = useNavigate();
   const [category, setCategory] = useState(initialCategory);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [products, setProducts] = useState([]);
-  const [pagination, setPagination] = useState({ totalPages: 1, total: 0 });
+  const [products, setProducts] = useState<Product[]>([]);
+  const [pagination, setPagination] = useState<Partial<PaginationMeta>>({ totalPages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [addingId, setAddingId] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [addingId, setAddingId] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
 
   // The category routes can reuse this instance, so follow the prop.
@@ -103,7 +114,7 @@ export default function Market({ category: initialCategory = '' }) {
       .catch(() => setCartCount(0));
   }, []);
 
-  const changeCategory = (id) => {
+  const changeCategory = (id: string) => {
     const target = SHOP_CATEGORIES.find((c) => c.id === id);
     // Keep the URL in sync for categories that have their own route.
     if (target?.path) navigate(target.path);
@@ -111,7 +122,7 @@ export default function Market({ category: initialCategory = '' }) {
     setPage(1);
   };
 
-  const handleAdd = async (product) => {
+  const handleAdd = async (product: Product) => {
     setAddingId(product.id);
     try {
       const res = await addCartItem(product.id, 1);

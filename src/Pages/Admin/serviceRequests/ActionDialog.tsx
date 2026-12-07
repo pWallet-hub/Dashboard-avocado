@@ -1,9 +1,18 @@
-import { useState } from 'react';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Dialog, Button, Field, inputClass, textareaClass } from '../../../components/Ui/kit';
+import type { ServiceRequest } from '../../../services/serviceRequestsService';
+import type { User } from '../../../services/usersService';
+import type { AdminAction } from './helpers';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-const CONFIG = {
+interface ActionConfig {
+  title: string;
+  submit: string;
+  danger?: boolean;
+}
+
+const CONFIG: Record<AdminAction, ActionConfig> = {
   approve: { title: 'Approve request', submit: 'Approve' },
   reject: { title: 'Reject request', submit: 'Reject', danger: true },
   assign: { title: 'Assign agent', submit: 'Assign agent' },
@@ -13,7 +22,21 @@ const CONFIG = {
   reschedule: { title: 'Schedule farm visit', submit: 'Save visit' },
 };
 
-const initialValues = (type, req) => ({
+/** What the dialog collects; the parent turns it into the API body. */
+export interface ActionValues {
+  agent_id: string;
+  scheduled_date: string;
+  /** A number from the request, or the text typed in the field ('' when empty). */
+  cost_estimate: number | string;
+  notes: string;
+  visit_date: string;
+  visit_time: string;
+}
+
+/** An agent to choose from. */
+export type AgentOption = Pick<User, 'id' | 'full_name' | 'email' | 'phone'>;
+
+const initialValues = (type: AdminAction, req: ServiceRequest): ActionValues => ({
   agent_id: type === 'assign' ? req.agent_id || '' : '',
   scheduled_date: req.scheduled_date ? String(req.scheduled_date).slice(0, 10) : '',
   cost_estimate: req.cost_estimate ?? '',
@@ -26,12 +49,20 @@ const initialValues = (type, req) => ({
  * One dialog for every admin action on a request. Validates the fields each
  * backend endpoint requires and calls onSubmit(values); the parent performs the API call.
  */
-export default function ActionDialog({ type, request, agents, onClose, onSubmit }) {
+interface ActionDialogProps {
+  type: AdminAction;
+  request: ServiceRequest;
+  agents: AgentOption[];
+  onClose: () => void;
+  onSubmit: (values: ActionValues) => Promise<void>;
+}
+
+export default function ActionDialog({ type, request, agents, onClose, onSubmit }: ActionDialogProps) {
   const cfg = CONFIG[type];
   const [values, setValues] = useState(() => initialValues(type, request));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const set = (k) => (e) => setValues((v) => ({ ...v, [k]: e.target.value }));
+  const set = (k: keyof ActionValues) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setValues((v) => ({ ...v, [k]: e.target.value }));
   const hasVisit = Boolean(request.visit_details?.visit_date);
 
   const validate = () => {
@@ -48,7 +79,7 @@ export default function ActionDialog({ type, request, agents, onClose, onSubmit 
     return '';
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const msg = validate();
     setError(msg);
@@ -61,7 +92,7 @@ export default function ActionDialog({ type, request, agents, onClose, onSubmit 
     }
   };
 
-  const agentSelect = (required) => (
+  const agentSelect = (required: boolean) => (
     <Field label={required ? 'Agent' : 'Assign an agent (optional)'} required={required}>
       <select className={inputClass} value={values.agent_id} onChange={set('agent_id')}>
         <option value="">{required ? 'Select an agent…' : 'No agent yet'}</option>
@@ -134,7 +165,7 @@ export default function ActionDialog({ type, request, agents, onClose, onSubmit 
             <Field label={hasVisit ? 'Reason for rescheduling' : 'Instructions for the farmer'} required={hasVisit}>
               <textarea className={textareaClass} value={values.notes} onChange={set('notes')} maxLength={1000} />
             </Field>
-            {hasVisit && <p className="text-xs text-slate-500">Currently scheduled for {request.visit_details.visit_date} {request.visit_details.visit_time || ''}.</p>}
+            {hasVisit && <p className="text-xs text-slate-500">Currently scheduled for {request.visit_details?.visit_date} {request.visit_details?.visit_time || ''}.</p>}
           </>
         )}
         {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}

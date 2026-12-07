@@ -9,9 +9,12 @@
  * Sectors() returns the whole province's sectors (we keep the district's own),
  * and an unknown name throws instead of returning nothing.
  */
+import type { AreaParams, TProvince } from 'rwanda';
 import { RWANDA_DISTRICTS, RWANDA_PROVINCES } from './rwanda';
 
-const TO_PKG = {
+export type RwandaModule = typeof import('rwanda');
+
+const TO_PKG: Record<string, TProvince> = {
   'Kigali City': 'Kigali',
   'Eastern Province': 'East',
   'Northern Province': 'North',
@@ -19,15 +22,15 @@ const TO_PKG = {
   'Western Province': 'West',
 };
 
-let modPromise = null;
+let modPromise: Promise<RwandaModule> | null = null;
 /** Resolve the package once (code-split chunk). */
-export const loadRwanda = () => {
+export const loadRwanda = (): Promise<RwandaModule> => {
   if (!modPromise) modPromise = import('rwanda');
   return modPromise;
 };
 
-const norm = (s) => String(s ?? '').trim().toLowerCase().replace(/[^a-z]/g, '');
-const safe = (fn) => {
+const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/[^a-z]/g, '');
+const safe = (fn: () => string[] | undefined): string[] => {
   try {
     return fn() || [];
   } catch {
@@ -35,23 +38,31 @@ const safe = (fn) => {
   }
 };
 
-export const provinceOfDistrict = (district) =>
+export const provinceOfDistrict = (district: string | null | undefined): string =>
   RWANDA_PROVINCES.find((p) => RWANDA_DISTRICTS[p].some((d) => norm(d) === norm(district))) || '';
 
 /** Official spelling of a district (or '' if unknown). */
-export const canonicalDistrict = (district) =>
+export const canonicalDistrict = (district: string | null | undefined): string =>
   RWANDA_PROVINCES.flatMap((p) => RWANDA_DISTRICTS[p]).find((d) => norm(d) === norm(district)) || '';
 
 /** Match a free-typed name against a list, ignoring case and punctuation. */
-export const matchName = (list, value) => list.find((x) => norm(x) === norm(value)) || '';
+export const matchName = (list: string[], value: string | null | undefined): string => list.find((x) => norm(x) === norm(value)) || '';
+
+/** Name lookups at each level; every list is sorted and empty when the parent is unknown. */
+export interface RwandaLookups {
+  districts: (province?: string | null) => string[];
+  sectors: (district: string | null | undefined) => string[];
+  cells: (district: string | null | undefined, sector: string | null | undefined) => string[];
+  villages: (district: string | null | undefined, sector: string | null | undefined, cell: string | null | undefined) => string[];
+}
 
 /** Synchronous lookups once the module is loaded (`rw` = the loaded module). */
-export function makeLookups(rw) {
-  const area = (district) => {
+export function makeLookups(rw: RwandaModule): RwandaLookups {
+  const area = (district: string | null | undefined): AreaParams | null => {
     const d = canonicalDistrict(district);
     return d ? { province: TO_PKG[provinceOfDistrict(d)], district: d } : null;
   };
-  const cells = (district, sector) => {
+  const cells = (district: string | null | undefined, sector: string | null | undefined): string[] => {
     const a = area(district);
     return a && sector ? [...safe(() => rw.Cells({ ...a, sector }))].sort() : [];
   };
@@ -70,13 +81,21 @@ export function makeLookups(rw) {
   };
 }
 
+/** A VBA's area: any level can be left out; a plain string is shown as is. */
+export interface AreaDescription {
+  province?: string | null;
+  district?: string | null;
+  sector?: string | null;
+  cell?: string | null;
+  village?: string | null;
+}
+
 /** Human label for a VBA area: 'All of Eastern Province', 'Musha sector, Rwamagana', … */
-const AREA_LEVELS = ['village', 'cell', 'sector', 'district', 'province'];
-export const describeArea = (a) => {
+const AREA_LEVELS = ['village', 'cell', 'sector', 'district', 'province'] as const;
+export const describeArea = (a: AreaDescription | string | null | undefined): string => {
   if (!a) return '';
   if (typeof a === 'string') return a;
   const deepest = AREA_LEVELS.find((l) => a[l]);
   const parts = [a.village, a.cell, a.sector && `${a.sector} sector`, a.district, !a.district && a.province].filter(Boolean);
   return deepest === 'province' ? `All of ${a.province}` : parts.join(', ');
 };
-

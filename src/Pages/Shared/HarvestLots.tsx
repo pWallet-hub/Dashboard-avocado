@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Package, Plus, RefreshCw, X, QrCode, CheckCircle2, XCircle, HandCoins, Truck, Trash2, Search, Printer, Scale, TrendingUp, CalendarDays } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
@@ -16,30 +16,82 @@ import {
   deleteHarvestLot,
   getHarvestLotQr,
   getFarmOptions,
+  type FarmOption,
+  type HarvestLot,
+  type HarvestLotCreate,
+  type HarvestLotSummary,
+  type LotAction,
+  type LotActionPayload,
+  type LotQr,
+  type LotStatus,
 } from '../../services/harvestLotsService';
-import { GRADES, labelFor } from '../../services/marketPricesService';
+import { GRADES, labelFor, type Grade } from '../../services/marketPricesService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
-import { Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, Spinner, Table, Td } from '../../components/Ui/kit';
+import {
+  Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, Spinner, Table, Td,
+  type IconType, type Tone,
+} from '../../components/Ui/kit';
 import { isoDay } from '../Farmer/farmerShared';
 
 const DRY_MATTER_MIN = 23;
 const today = () => isoDay();
-const kg = (n) => `${Number(n || 0).toLocaleString()} kg`;
-const rwf = (n) => (n === null || n === undefined ? '—' : `${Math.round(n).toLocaleString()} RWF`);
+const kg = (n: number | string | null | undefined) => `${Number(n || 0).toLocaleString()} kg`;
+const rwf = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${Math.round(n).toLocaleString()} RWF`);
 const input = inputClass;
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const monthLabel = (key, short = false) => {
+const monthLabel = (key: string, short = false) => {
   const [y, m] = key.split('-').map(Number);
   return `${(short ? MONTH_NAMES[m - 1].slice(0, 3) : MONTH_NAMES[m - 1])} ${short ? String(y).slice(2) : y}`;
 };
 const THIS_YEAR = new Date().getFullYear();
 const YEARS = Array.from({ length: 6 }, (_, i) => THIS_YEAR - i);
 
-const emptyLot = () => ({ farm_id: '', harvest_date: today(), quantity_kg: '', crates: '', grade: 'grade_a', dry_matter_pct: '', variety: '', notes: '' });
+interface LotForm {
+  farm_id: string;
+  harvest_date: string;
+  quantity_kg: string;
+  crates: string;
+  grade: Grade;
+  dry_matter_pct: string;
+  variety: string;
+  notes: string;
+}
 
-const Dialog = ({ title, onClose, children }) => createPortal(
+/** Inputs of the verify / reject / sell dialogs. */
+interface DialogValues {
+  quantity_kg?: number | string;
+  grade?: Grade;
+  dry_matter_pct?: number | string;
+  reason?: string;
+  buyer_name?: string;
+  buyer_contact?: string;
+  price_per_kg?: string;
+}
+
+type FormAction = 'verify' | 'reject' | 'sell';
+
+type LotDialog =
+  | { type: 'qr'; lot: HarvestLot; loading: true }
+  | { type: 'qr'; lot: HarvestLot; loading?: false; qr: LotQr }
+  | { type: FormAction; lot: HarvestLot; values: DialogValues };
+
+interface HarvestLotsProps {
+  role?: string;
+}
+
+interface DialogShellProps {
+  title: string;
+  onClose: () => void;
+  children?: ReactNode;
+}
+
+type LotPagination = Awaited<ReturnType<typeof listHarvestLots>>['pagination'];
+
+const emptyLot = (): LotForm => ({ farm_id: '', harvest_date: today(), quantity_kg: '', crates: '', grade: 'grade_a', dry_matter_pct: '', variety: '', notes: '' });
+
+const Dialog = ({ title, onClose, children }: DialogShellProps) => createPortal(
   <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
     <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:max-w-md sm:rounded-2xl">
       <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
@@ -56,22 +108,22 @@ const Dialog = ({ title, onClose, children }) => createPortal(
  * Harvest lots & traceability. Farmers record and sell their own lots;
  * agents/admins verify (weight, grade, dry-matter maturity) or reject them.
  */
-const HarvestLots = ({ role = 'farmer' }) => {
+const HarvestLots = ({ role = 'farmer' }: HarvestLotsProps) => {
   const toast = useToast();
   const confirm = useConfirm();
   const staff = role === 'admin' || role === 'agent';
 
-  const [lots, setLots] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1 });
-  const [summary, setSummary] = useState(null);
-  const [period, setPeriod] = useState({ year: '', month: '' }); // '' year = all time / last 12 months
-  const [farms, setFarms] = useState([]);
-  const [filters, setFilters] = useState({ status: '', search: '' });
+  const [lots, setLots] = useState<HarvestLot[]>([]);
+  const [pagination, setPagination] = useState<LotPagination>({ page: 1, totalPages: 1 });
+  const [summary, setSummary] = useState<HarvestLotSummary | null>(null);
+  const [period, setPeriod] = useState<{ year: string; month: string }>({ year: '', month: '' }); // '' year = all time / last 12 months
+  const [farms, setFarms] = useState<FarmOption[]>([]);
+  const [filters, setFilters] = useState<{ status: string; search: string }>({ status: '', search: '' });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState(emptyLot);
-  const [dialog, setDialog] = useState(null); // { type, lot, values }
+  const [form, setForm] = useState<LotForm>(emptyLot);
+  const [dialog, setDialog] = useState<LotDialog | null>(null); // { type, lot, values }
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -85,7 +137,7 @@ const HarvestLots = ({ role = 'farmer' }) => {
       setPagination(list.pagination);
       setSummary(sum);
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setLoading(false);
     }
@@ -101,32 +153,33 @@ const HarvestLots = ({ role = 'farmer' }) => {
       .catch(() => setFarms([]));
   }, []);
 
-  const submitLot = async (e) => {
+  const submitLot = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setBusy(true);
     try {
-      const payload = { ...form };
-      Object.keys(payload).forEach((k) => payload[k] === '' && delete payload[k]);
-      const lot = await createHarvestLot(payload);
+      const payload: Partial<HarvestLotCreate> = { ...form };
+      (Object.keys(payload) as (keyof HarvestLotCreate)[]).forEach((k) => payload[k] === '' && delete payload[k]);
+      // farm_id, harvest_date and quantity_kg are required inputs, so they are never dropped.
+      const lot = await createHarvestLot(payload as HarvestLotCreate);
       toast.success(`Lot ${lot.lot_code} recorded`);
       setForm(emptyLot());
       setShowForm(false);
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const openDialog = async (type, lot) => {
+  const openDialog = async (type: 'qr' | LotAction, lot: HarvestLot) => {
     if (type === 'qr') {
       setDialog({ type, lot, loading: true });
       try {
         const qr = await getHarvestLotQr(lot.id);
         setDialog({ type, lot, qr });
       } catch (error) {
-        toast.error(error.message);
+        toast.error((error as Error).message);
         setDialog(null);
       }
       return;
@@ -143,11 +196,11 @@ const HarvestLots = ({ role = 'farmer' }) => {
         toast.success(type === 'deliver' ? 'Lot marked as delivered' : 'Lot deleted');
         load();
       } catch (error) {
-        toast.error(error.message);
+        toast.error((error as Error).message);
       }
       return;
     }
-    const values =
+    const values: DialogValues =
       type === 'verify'
         ? { quantity_kg: lot.quantity_kg, grade: lot.grade, dry_matter_pct: lot.dry_matter_pct ?? '' }
         : type === 'sell'
@@ -156,15 +209,17 @@ const HarvestLots = ({ role = 'farmer' }) => {
     setDialog({ type, lot, values });
   };
 
-  const setValue = (k, v) => setDialog((d) => ({ ...d, values: { ...d.values, [k]: v } }));
+  const setValue = <K extends keyof DialogValues>(k: K, v: DialogValues[K]) =>
+    setDialog((d) => (d && d.type !== 'qr' ? { ...d, values: { ...d.values, [k]: v } } : d));
 
-  const submitDialog = async (e) => {
+  const submitDialog = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!dialog || dialog.type === 'qr') return;
     const { type, lot, values } = dialog;
     setBusy(true);
     try {
-      const payload = { ...values };
-      Object.keys(payload).forEach((k) => payload[k] === '' && delete payload[k]);
+      const payload: LotActionPayload = { ...values };
+      (Object.keys(payload) as (keyof LotActionPayload)[]).forEach((k) => payload[k] === '' && delete payload[k]);
       if (type === 'verify') await verifyHarvestLot(lot.id, payload);
       if (type === 'reject') await rejectHarvestLot(lot.id, payload);
       if (type === 'sell') await sellHarvestLot(lot.id, payload);
@@ -172,13 +227,14 @@ const HarvestLots = ({ role = 'farmer' }) => {
       setDialog(null);
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   const printLabel = () => {
+    if (dialog?.type !== 'qr' || dialog.loading) return;
     const { lot, qr } = dialog;
     const w = window.open('', '_blank', 'width=420,height=560');
     if (!w) return;
@@ -195,14 +251,14 @@ const HarvestLots = ({ role = 'farmer' }) => {
   const dmFails = dialog?.type === 'verify' && dialog.values.grade === 'export' && dialog.values.dry_matter_pct !== '' && Number(dialog.values.dry_matter_pct) < DRY_MATTER_MIN;
   const saleTotal = dialog?.type === 'sell' && dialog.values.price_per_kg ? Number(dialog.values.price_per_kg) * dialog.lot.quantity_kg : null;
 
-  const actionButton = (lot, action) => {
-    const map = {
+  const actionButton = (lot: HarvestLot, action: LotAction) => {
+    const map = ({
       verify: { icon: CheckCircle2, label: 'Verify', cls: 'text-blue-700 hover:bg-blue-50' },
       reject: { icon: XCircle, label: 'Reject', cls: 'text-rose-700 hover:bg-rose-50' },
       sell: { icon: HandCoins, label: 'Record sale', cls: 'text-amber-700 hover:bg-amber-50' },
       deliver: { icon: Truck, label: 'Delivered', cls: 'text-brand-700 hover:bg-brand-50' },
       delete: { icon: Trash2, label: 'Delete', cls: 'text-slate-500 hover:bg-slate-100' },
-    }[action];
+    } satisfies Record<LotAction, { icon: IconType; label: string; cls: string }>)[action];
     const Icon = map.icon;
     return (
       <button key={action} onClick={() => openDialog(action, lot)} className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-medium ${map.cls}`}>
@@ -215,7 +271,7 @@ const HarvestLots = ({ role = 'farmer' }) => {
     ? period.month ? `${MONTH_NAMES[Number(period.month) - 1]} ${period.year}` : `the whole of ${period.year}`
     : 'all time';
 
-  const toneFor = { recorded: 'slate', verified: 'blue', sold: 'amber', delivered: 'brand', rejected: 'rose' };
+  const toneFor: Record<LotStatus, Tone> = { recorded: 'slate', verified: 'blue', sold: 'amber', delivered: 'brand', rejected: 'rose' };
 
   return (
     <Page>
@@ -274,7 +330,7 @@ const HarvestLots = ({ role = 'farmer' }) => {
       )}
 
       {/* Monthly breakdown — the same figures, month by month */}
-      {summary?.by_month?.length > 0 && (
+      {summary?.by_month?.length ? (
         <Card
           title="Month by month"
           subtitle={period.year ? `Every month of ${period.year}. Click a month to see its totals above.` : 'The last 12 months. Click a month to see its totals above.'}
@@ -288,7 +344,7 @@ const HarvestLots = ({ role = 'farmer' }) => {
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
                     <XAxis dataKey="label" tick={{ fontSize: 12 }} />
                     <YAxis tick={{ fontSize: 12 }} tickFormatter={(n) => n.toLocaleString()} />
-                    <Tooltip formatter={(value, name) => [kg(value), name]} />
+                    <Tooltip formatter={(value, name) => [kg(value as number), name]} />
                     <Legend />
                     <Bar dataKey="total_kg" name="Harvested" fill="#16a34a" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="sold_kg" name="Sold" fill="#d97706" radius={[4, 4, 0, 0]} />
@@ -322,7 +378,7 @@ const HarvestLots = ({ role = 'farmer' }) => {
             <EmptyState icon={CalendarDays} title="No harvest recorded in these months" />
           )}
         </Card>
-      )}
+      ) : null}
 
       {/* Record form */}
       {showForm && (
@@ -352,7 +408,7 @@ const HarvestLots = ({ role = 'farmer' }) => {
                 <input type="number" min="0" step="1" className={input} value={form.crates} onChange={(e) => setForm({ ...form, crates: e.target.value })} />
               </Field>
               <Field label="Expected grade">
-                <select className={input} value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value })}>
+                <select className={input} value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value as Grade })}>
                   {GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
                 </select>
               </Field>
@@ -468,7 +524,7 @@ const HarvestLots = ({ role = 'farmer' }) => {
         </Dialog>
       )}
 
-      {dialog && ['verify', 'reject', 'sell'].includes(dialog.type) && (
+      {dialog && dialog.type !== 'qr' && (
         <Dialog
           title={{ verify: 'Verify lot', reject: 'Reject lot', sell: 'Record sale' }[dialog.type] + ` · ${dialog.lot.lot_code}`}
           onClose={() => setDialog(null)}
@@ -480,7 +536,7 @@ const HarvestLots = ({ role = 'farmer' }) => {
                   <input type="number" min="0.1" step="0.1" className={input} value={dialog.values.quantity_kg} onChange={(e) => setValue('quantity_kg', e.target.value)} />
                 </Field>
                 <Field label="Grade">
-                  <select className={input} value={dialog.values.grade} onChange={(e) => setValue('grade', e.target.value)}>
+                  <select className={input} value={dialog.values.grade} onChange={(e) => setValue('grade', e.target.value as Grade)}>
                     {GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
                   </select>
                 </Field>

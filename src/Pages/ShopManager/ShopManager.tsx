@@ -1,22 +1,31 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Store, ShoppingCart, AlertTriangle, Wallet, TrendingUp, RefreshCw, Package } from 'lucide-react';
-import { getShopWallet } from '../../services/shopService';
+import { getShopWallet, type ShopWalletTransaction } from '../../services/shopService';
+import type { ApiEnvelope } from '../../services/apiClient';
+import type { Product } from '../../services/productsService';
+import type { Order } from '../../services/orderService';
 import { Page, PageHeader, Card, StatGrid, StatCard, Button, EmptyState, ErrorState, Spinner, Table, Td, Badge } from '../../components/Ui/kit';
 import {
   useMyShop, ShopGate, fetchAllShopProducts, fetchAllShopOrders, rwf, num, fmtDate, fmtDateTime, humanize, errMsg,
   OPEN_ORDER_STATUSES, OrderStatusBadge, PaymentBadge, StockBadge, isLowStock, isOutOfStock, shopOrderTotal,
 } from './shopCommon';
 
-const isToday = (d) => d && new Date(d).toDateString() === new Date().toDateString();
+const isToday = (d: string | null | undefined) => d && new Date(d).toDateString() === new Date().toDateString();
+
+interface OverviewData {
+  products: Product[];
+  orders: Order[];
+  wallet: ApiEnvelope<ShopWalletTransaction[]>;
+}
 
 /** Shop home: today's sales, open orders, stock alerts and wallet, all from the API. */
 const ShopManager = () => {
   const shopState = useMyShop();
   const { shop } = shopState;
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!shop) return;
@@ -53,7 +62,7 @@ const ShopManager = () => {
       pendingCount: open.filter((o) => o.status === 'pending').length,
       alerts,
       outCount: alerts.filter(isOutOfStock).length,
-      balance: data.wallet?.meta?.balance ?? shop?.balance ?? 0,
+      balance: (data.wallet?.meta?.balance as number | undefined) ?? shop?.balance ?? 0,
       walletTx: Array.isArray(data.wallet?.data) ? data.wallet.data : [],
     };
   }, [data, shop]);

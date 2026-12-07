@@ -1,27 +1,123 @@
 /**
  * Farmer Information API Integration
- * 
+ *
  * This module provides methods to interact with the Farmer Information API endpoints.
  * All methods require authentication via JWT token.
- * 
+ * Types mirror dash-api src/routes/farmer-information.ts and the FarmerProfile model.
+ *
  * @module farmer-information
  */
 
-import apiClient from './apiClient';
+import apiClient, { type ApiEnvelope, type ApiError } from './apiClient';
 
 const FARMER_INFO_ENDPOINT = '/farmer-information';
 
+/** ISO 8601 timestamp as sent by the API. */
+type Timestamp = string;
+
+export type Gender = 'Male' | 'Female' | 'Other';
+export type MaritalStatus = 'Single' | 'Married' | 'Divorced' | 'Widowed';
+export type EducationLevel = 'Primary' | 'Secondary' | 'University' | 'None';
+export type FarmerVerificationStatus = 'pending' | 'verified' | 'rejected';
+
+/** A FarmerProfile row (one per farmer user). */
+export interface FarmerProfile {
+  id: string;
+  user_id: string;
+  age: number | null;
+  id_number: string | null;
+  gender: Gender | null;
+  marital_status: MaritalStatus | null;
+  education_level: EducationLevel | null;
+  province: string | null;
+  district: string | null;
+  sector: string | null;
+  cell: string | null;
+  village: string | null;
+  farm_age: number | null;
+  planted: string | null;
+  avocado_type: string | null;
+  mixed_percentage: number | null;
+  /** Hectares. */
+  farm_size: number | null;
+  tree_count: number;
+  upi_number: string | null;
+  farm_province: string | null;
+  farm_district: string | null;
+  farm_sector: string | null;
+  farm_cell: string | null;
+  farm_village: string | null;
+  assistance: string[];
+  image: string | null;
+  verification_status: FarmerVerificationStatus;
+  /** Membership card number, printed as ASR-000123. */
+  member_no?: number;
+  membership_valid_from?: Timestamp | null;
+  membership_valid_until?: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/** Profile fields the farmer (or staff) may edit. */
+export type FarmerProfileFields = Pick<
+  FarmerProfile,
+  | 'age' | 'id_number' | 'gender' | 'marital_status' | 'education_level'
+  | 'province' | 'district' | 'sector' | 'cell' | 'village'
+  | 'farm_age' | 'planted' | 'avocado_type' | 'mixed_percentage' | 'farm_size' | 'tree_count' | 'upi_number'
+  | 'farm_province' | 'farm_district' | 'farm_sector' | 'farm_cell' | 'farm_village'
+  | 'assistance' | 'image'
+>;
+
+/**
+ * Update body. The API only reads the profile fields: full_name, phone and
+ * email are not saved by PUT /farmer-information/me.
+ */
+export type FarmerProfileUpdate = Partial<FarmerProfileFields> & {
+  full_name?: string;
+  phone?: string;
+  email?: string;
+};
+
+export interface FarmerUserInfo {
+  id: string;
+  email: string;
+  full_name: string;
+  phone: string | null;
+  status: 'active' | 'inactive';
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface FarmerInformation {
+  farmer_id: string;
+  user_info: FarmerUserInfo;
+  /**
+   * The FarmerProfile row; when the farmer has none, the user's legacy JSON
+   * profile ({} if that is empty too). Never null.
+   */
+  farmer_profile: Partial<FarmerProfile>;
+}
+
+export interface ListFarmerProfilesOptions {
+  page?: number;
+  limit?: number;
+  search?: string;
+  verification_status?: FarmerVerificationStatus;
+  province?: string;
+  district?: string;
+  status?: 'active' | 'inactive';
+}
+
 /**
  * Test if Farmer Information routes are working
- * 
- * @returns {Promise<Object>} Test response
+ *
  * @example
  * const result = await testFarmerRoutes();
  * console.log(result.message); // "Farmer Information routes are working!"
  */
-export const testFarmerRoutes = async () => {
+export const testFarmerRoutes = async (): Promise<{ success: boolean; message: string }> => {
   try {
-    const response = await apiClient.get(`${FARMER_INFO_ENDPOINT}/test`);
+    const response = await apiClient.get<{ success: boolean; message: string }>(`${FARMER_INFO_ENDPOINT}/test`);
     return response.data;
   } catch (error) {
     console.error('Test farmer routes error:', error);
@@ -31,17 +127,16 @@ export const testFarmerRoutes = async () => {
 
 /**
  * Get complete farmer information including user details and farmer profile
- * 
- * @returns {Promise<Object>} Farmer information response
+ *
  * @throws {Error} If user is not authenticated or not a farmer
- * 
+ *
  * @example
  * const farmerInfo = await getFarmerInformation();
  * console.log(farmerInfo.data.farmer_profile.tree_count);
  */
-export const getFarmerInformation = async () => {
+export const getFarmerInformation = async (): Promise<ApiEnvelope<FarmerInformation>> => {
   try {
-    const response = await apiClient.get(`${FARMER_INFO_ENDPOINT}/me`);
+    const response = await apiClient.get<ApiEnvelope<FarmerInformation>>(`${FARMER_INFO_ENDPOINT}/me`);
     return response.data;
   } catch (error) {
     console.error('Get farmer information error:', error);
@@ -52,38 +147,9 @@ export const getFarmerInformation = async () => {
 /**
  * Update farmer profile information
  * Creates profile if it doesn't exist (upsert behavior)
- * 
- * @param {Object} updateData - Farmer profile data to update
- * @param {string} [updateData.full_name] - Farmer's full name
- * @param {string} [updateData.phone] - Phone number
- * @param {string} [updateData.email] - Email address
- * @param {number} [updateData.age] - Age in years
- * @param {string} [updateData.id_number] - National ID number
- * @param {string} [updateData.gender] - Gender
- * @param {string} [updateData.marital_status] - Marital status
- * @param {string} [updateData.education_level] - Education level
- * @param {string} [updateData.province] - Province of residence
- * @param {string} [updateData.district] - District of residence
- * @param {string} [updateData.sector] - Sector of residence
- * @param {string} [updateData.cell] - Cell of residence
- * @param {string} [updateData.village] - Village of residence
- * @param {number} [updateData.farm_age] - Age of farm in years
- * @param {string} [updateData.planted] - Year planted
- * @param {string} [updateData.avocado_type] - Type of avocado
- * @param {number} [updateData.mixed_percentage] - Percentage mixed (0-100)
- * @param {number} [updateData.farm_size] - Farm size in hectares
- * @param {number} [updateData.tree_count] - Number of trees
- * @param {string} [updateData.upi_number] - UPI identification number
- * @param {string} [updateData.farm_province] - Province where farm is located
- * @param {string} [updateData.farm_district] - District where farm is located
- * @param {string} [updateData.farm_sector] - Sector where farm is located
- * @param {string} [updateData.farm_cell] - Cell where farm is located
- * @param {string} [updateData.farm_village] - Village where farm is located
- * @param {string[]} [updateData.assistance] - Array of assistance types received
- * @param {string} [updateData.image] - URL or path to farmer/farm image
- * 
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
+ * @returns The envelope with the updated FarmerProfile row
+ *
  * @example
  * const updated = await updateFarmerInformation({
  *   age: 35,
@@ -92,54 +158,25 @@ export const getFarmerInformation = async () => {
  *   avocado_type: "Hass"
  * });
  */
-export const updateFarmerInformation = async (updateData) => {
+export const updateFarmerInformation = async (updateData: FarmerProfileUpdate): Promise<ApiEnvelope<FarmerProfile>> => {
   try {
     console.log('Sending update data:', updateData);
-    const response = await apiClient.put(`${FARMER_INFO_ENDPOINT}/me`, updateData);
+    const response = await apiClient.put<ApiEnvelope<FarmerProfile>>(`${FARMER_INFO_ENDPOINT}/me`, updateData);
     console.log('Update response:', response);
     return response.data;
   } catch (error) {
-    console.error('Update farmer information error:', error);
-    console.error('Error response:', error.response?.data);
-    console.error('Error status:', error.response?.status);
+    const err = error as ApiError;
+    console.error('Update farmer information error:', err);
+    console.error('Error response:', err.response?.data);
+    console.error('Error status:', err.response?.status);
     throw error;
   }
 };
 
 /**
  * Create a new farmer profile
- * Use this for first-time profile creation
- * Returns error if profile already exists
- * 
- * @param {Object} profileData - Initial farmer profile data
- * @param {number} [profileData.age] - Age in years
- * @param {string} [profileData.id_number] - National ID number
- * @param {string} [profileData.gender] - Gender
- * @param {string} [profileData.marital_status] - Marital status
- * @param {string} [profileData.education_level] - Education level
- * @param {string} [profileData.province] - Province of residence
- * @param {string} [profileData.district] - District of residence
- * @param {string} [profileData.sector] - Sector of residence
- * @param {string} [profileData.cell] - Cell of residence
- * @param {string} [profileData.village] - Village of residence
- * @param {number} [profileData.farm_age] - Age of farm in years
- * @param {string} [profileData.planted] - Year planted
- * @param {string} [profileData.avocado_type] - Type of avocado
- * @param {number} [profileData.mixed_percentage] - Percentage mixed (0-100)
- * @param {number} [profileData.farm_size] - Farm size in hectares
- * @param {number} [profileData.tree_count] - Number of trees
- * @param {string} [profileData.upi_number] - UPI identification number
- * @param {string} [profileData.farm_province] - Province where farm is located
- * @param {string} [profileData.farm_district] - District where farm is located
- * @param {string} [profileData.farm_sector] - Sector where farm is located
- * @param {string} [profileData.farm_cell] - Cell where farm is located
- * @param {string} [profileData.farm_village] - Village where farm is located
- * @param {string[]} [profileData.assistance] - Array of assistance types received
- * @param {string} [profileData.image] - URL or path to farmer/farm image
- * 
- * @returns {Promise<Object>} Created farmer profile
- * @throws {Error} If profile already exists
- * 
+ * Use this for first-time profile creation (the API upserts)
+ *
  * @example
  * const newProfile = await createFarmerProfile({
  *   age: 35,
@@ -150,9 +187,11 @@ export const updateFarmerInformation = async (updateData) => {
  *   district: "Nyagatare"
  * });
  */
-export const createFarmerProfile = async (profileData) => {
+export const createFarmerProfile = async (
+  profileData: Partial<FarmerProfileFields> & { farmer_id?: string }
+): Promise<ApiEnvelope<FarmerProfile>> => {
   try {
-    const response = await apiClient.post(FARMER_INFO_ENDPOINT, profileData);
+    const response = await apiClient.post<ApiEnvelope<FarmerProfile>>(FARMER_INFO_ENDPOINT, profileData);
     return response.data;
   } catch (error) {
     console.error('Create farmer profile error:', error);
@@ -164,16 +203,14 @@ export const createFarmerProfile = async (profileData) => {
  * Update tree count only
  * Quick update endpoint for a specific field
  * Creates profile if it doesn't exist
- * 
- * @param {number} treeCount - Number of trees (must be >= 0)
- * @returns {Promise<Object>} Updated farmer information
+ *
+ * @param treeCount - Number of trees (must be >= 0)
  * @throws {Error} If tree count is invalid (negative or not a number)
- * 
+ *
  * @example
  * const updated = await updateTreeCount(175);
- * console.log(updated.data.farmer_profile.tree_count); // 175
  */
-export const updateTreeCount = async (treeCount) => {
+export const updateTreeCount = async (treeCount: number) => {
   if (typeof treeCount !== 'number' || treeCount < 0) {
     throw new Error('Tree count must be a non-negative number');
   }
@@ -184,10 +221,7 @@ export const updateTreeCount = async (treeCount) => {
 /**
  * Update multiple specific fields at once
  * Helper function for common field updates
- * 
- * @param {Object} fields - Fields to update
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
  * @example
  * const updated = await updateSpecificFields({
  *   tree_count: 200,
@@ -195,45 +229,31 @@ export const updateTreeCount = async (treeCount) => {
  *   avocado_type: "Hass"
  * });
  */
-export const updateSpecificFields = async (fields) => {
+export const updateSpecificFields = async (fields: FarmerProfileUpdate) => {
   return updateFarmerInformation(fields);
 };
 
 /**
  * Update user basic information only
- * 
- * @param {Object} userData - User data to update
- * @param {string} [userData.full_name] - Full name
- * @param {string} [userData.phone] - Phone number
- * @param {string} [userData.email] - Email address
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
  * @example
  * const updated = await updateUserInfo({
  *   full_name: "John Doe",
  *   phone: "+250788123456"
  * });
  */
-export const updateUserInfo = async (userData) => {
-  const validFields = {};
+export const updateUserInfo = async (userData: { full_name?: string; phone?: string; email?: string }) => {
+  const validFields: FarmerProfileUpdate = {};
   if (userData.full_name) validFields.full_name = userData.full_name;
   if (userData.phone) validFields.phone = userData.phone;
   if (userData.email) validFields.email = userData.email;
-  
+
   return updateFarmerInformation(validFields);
 };
 
 /**
  * Update personal location information
- * 
- * @param {Object} location - Location data
- * @param {string} [location.province] - Province
- * @param {string} [location.district] - District
- * @param {string} [location.sector] - Sector
- * @param {string} [location.cell] - Cell
- * @param {string} [location.village] - Village
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
  * @example
  * const updated = await updatePersonalLocation({
  *   province: "Northern Province",
@@ -241,21 +261,15 @@ export const updateUserInfo = async (userData) => {
  *   sector: "Ruli"
  * });
  */
-export const updatePersonalLocation = async (location) => {
+export const updatePersonalLocation = async (
+  location: Partial<Pick<FarmerProfileFields, 'province' | 'district' | 'sector' | 'cell' | 'village'>>
+) => {
   return updateFarmerInformation(location);
 };
 
 /**
  * Update farm location information
- * 
- * @param {Object} farmLocation - Farm location data
- * @param {string} [farmLocation.farm_province] - Province
- * @param {string} [farmLocation.farm_district] - District
- * @param {string} [farmLocation.farm_sector] - Sector
- * @param {string} [farmLocation.farm_cell] - Cell
- * @param {string} [farmLocation.farm_village] - Village
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
  * @example
  * const updated = await updateFarmLocation({
  *   farm_province: "Eastern",
@@ -263,23 +277,15 @@ export const updatePersonalLocation = async (location) => {
  *   farm_sector: "Karangazi"
  * });
  */
-export const updateFarmLocation = async (farmLocation) => {
+export const updateFarmLocation = async (
+  farmLocation: Partial<Pick<FarmerProfileFields, 'farm_province' | 'farm_district' | 'farm_sector' | 'farm_cell' | 'farm_village'>>
+) => {
   return updateFarmerInformation(farmLocation);
 };
 
 /**
  * Update farm information
- * 
- * @param {Object} farmInfo - Farm data
- * @param {number} [farmInfo.farm_age] - Age of farm in years
- * @param {string} [farmInfo.planted] - Year planted
- * @param {string} [farmInfo.avocado_type] - Type of avocado
- * @param {number} [farmInfo.mixed_percentage] - Percentage mixed (0-100)
- * @param {number} [farmInfo.farm_size] - Farm size in hectares
- * @param {number} [farmInfo.tree_count] - Number of trees
- * @param {string} [farmInfo.upi_number] - UPI identification number
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
  * @example
  * const updated = await updateFarmInfo({
  *   farm_age: 5,
@@ -288,59 +294,48 @@ export const updateFarmLocation = async (farmLocation) => {
  *   tree_count: 200
  * });
  */
-export const updateFarmInfo = async (farmInfo) => {
+export const updateFarmInfo = async (
+  farmInfo: Partial<Pick<FarmerProfileFields, 'farm_age' | 'planted' | 'avocado_type' | 'mixed_percentage' | 'farm_size' | 'tree_count' | 'upi_number'>>
+) => {
   return updateFarmerInformation(farmInfo);
 };
 
 /**
  * Add or update assistance types
- * 
- * @param {string[]} assistanceTypes - Array of assistance types
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
  * @example
  * const updated = await updateAssistance(["irrigation", "fertilizers", "training"]);
  */
-export const updateAssistance = async (assistanceTypes) => {
+export const updateAssistance = async (assistanceTypes: string[]) => {
   if (!Array.isArray(assistanceTypes)) {
     throw new Error('Assistance must be an array');
   }
-  
+
   return updateFarmerInformation({ assistance: assistanceTypes });
 };
 
 /**
  * Update farmer/farm image
- * 
- * @param {string} imageUrl - URL or path to image
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
  * @example
  * const updated = await updateFarmerImage("https://example.com/farm-image.jpg");
  */
-export const updateFarmerImage = async (imageUrl) => {
+export const updateFarmerImage = async (imageUrl: string) => {
   return updateFarmerInformation({ image: imageUrl });
 };
 
 /**
  * List farmers with extended profiles (admin/agent only)
  *
- * @param {Object} [options] - Optional query params (e.g. pagination/filtering)
- * @param {number} [options.page] - Page number
- * @param {number} [options.limit] - Page size
- * @param {string} [options.search] - Search term
- * @param {string} [options.verification_status] - Filter by verification status
- * @param {string} [options.province] - Filter by province
- * @param {string} [options.district] - Filter by district
- * @returns {Promise<Object>} List response containing farmers with extended profiles
+ * @returns The envelope: data is the page of farmers, meta.pagination the paging info
  *
  * @example
  * const result = await listFarmerProfiles({ verification_status: 'pending' });
  * console.log(result.data);
  */
-export const listFarmerProfiles = async (options = {}) => {
+export const listFarmerProfiles = async (options: ListFarmerProfilesOptions = {}): Promise<ApiEnvelope<FarmerInformation[]>> => {
   try {
-    const params = {};
+    const params: ListFarmerProfilesOptions = {};
     if (options.page) params.page = options.page;
     if (options.limit) params.limit = options.limit;
     if (options.search) params.search = options.search;
@@ -349,7 +344,7 @@ export const listFarmerProfiles = async (options = {}) => {
     if (options.district) params.district = options.district;
     if (options.status) params.status = options.status;
 
-    const response = await apiClient.get(FARMER_INFO_ENDPOINT, { params });
+    const response = await apiClient.get<ApiEnvelope<FarmerInformation[]>>(FARMER_INFO_ENDPOINT, { params });
     return response.data;
   } catch (error) {
     console.error('List farmer profiles error:', error);
@@ -360,21 +355,20 @@ export const listFarmerProfiles = async (options = {}) => {
 /**
  * Get a single farmer's extended profile by ID (admin/agent only)
  *
- * @param {string} id - Farmer (user) ID
- * @returns {Promise<Object>} Farmer information response
+ * @param id - Farmer (user) ID
  * @throws {Error} If id is not provided
  *
  * @example
  * const farmer = await getFarmerProfileById('123');
  * console.log(farmer.data.farmer_profile);
  */
-export const getFarmerProfileById = async (id) => {
+export const getFarmerProfileById = async (id: string): Promise<ApiEnvelope<FarmerInformation>> => {
   if (!id) {
     throw new Error('Farmer ID is required');
   }
 
   try {
-    const response = await apiClient.get(`${FARMER_INFO_ENDPOINT}/${id}`);
+    const response = await apiClient.get<ApiEnvelope<FarmerInformation>>(`${FARMER_INFO_ENDPOINT}/${id}`);
     return response.data;
   } catch (error) {
     console.error('Get farmer profile by id error:', error);
@@ -385,15 +379,13 @@ export const getFarmerProfileById = async (id) => {
 /**
  * Update a farmer's extended profile by ID (agent/admin only)
  *
- * @param {string} id - Farmer (user) ID
- * @param {Object} updateData - Farmer profile data to update (see updateFarmerInformation for shape)
- * @returns {Promise<Object>} Updated farmer information
+ * @param id - Farmer (user) ID
  * @throws {Error} If id or updateData is missing/invalid
  *
  * @example
  * const updated = await updateFarmerProfileById('123', { tree_count: 200 });
  */
-export const updateFarmerProfileById = async (id, updateData) => {
+export const updateFarmerProfileById = async (id: string, updateData: Partial<FarmerProfileFields>): Promise<ApiEnvelope<FarmerProfile>> => {
   if (!id) {
     throw new Error('Farmer ID is required');
   }
@@ -403,11 +395,11 @@ export const updateFarmerProfileById = async (id, updateData) => {
   }
 
   try {
-    const response = await apiClient.put(`${FARMER_INFO_ENDPOINT}/${id}`, updateData);
+    const response = await apiClient.put<ApiEnvelope<FarmerProfile>>(`${FARMER_INFO_ENDPOINT}/${id}`, updateData);
     return response.data;
   } catch (error) {
     console.error('Update farmer profile by id error:', error);
-    console.error('Error response:', error.response?.data);
+    console.error('Error response:', (error as ApiError).response?.data);
     throw error;
   }
 };
@@ -416,15 +408,16 @@ export const updateFarmerProfileById = async (id, updateData) => {
  * Verify or reject a farmer profile (admin only)
  * Note: {id} here is the FarmerProfile record ID, not the user ID
  *
- * @param {string} id - FarmerProfile record ID
- * @param {('verified'|'rejected')} verificationStatus - New verification status
- * @returns {Promise<Object>} Updated farmer profile
+ * @param id - FarmerProfile record ID
  * @throws {Error} If id is missing or verificationStatus is invalid
  *
  * @example
  * const result = await verifyFarmerProfile('456', 'verified');
  */
-export const verifyFarmerProfile = async (id, verificationStatus) => {
+export const verifyFarmerProfile = async (
+  id: string,
+  verificationStatus: Exclude<FarmerVerificationStatus, 'pending'>
+): Promise<ApiEnvelope<FarmerProfile>> => {
   if (!id) {
     throw new Error('Farmer profile ID is required');
   }
@@ -434,29 +427,29 @@ export const verifyFarmerProfile = async (id, verificationStatus) => {
   }
 
   try {
-    const response = await apiClient.put(`${FARMER_INFO_ENDPOINT}/${id}/verify`, {
+    const response = await apiClient.put<ApiEnvelope<FarmerProfile>>(`${FARMER_INFO_ENDPOINT}/${id}/verify`, {
       verification_status: verificationStatus,
     });
     return response.data;
   } catch (error) {
     console.error('Verify farmer profile error:', error);
-    console.error('Error response:', error.response?.data);
+    console.error('Error response:', (error as ApiError).response?.data);
     throw error;
   }
 };
 
 /**
  * Check if farmer has a profile
- * 
- * @returns {Promise<boolean>} True if profile exists, false otherwise
- * 
+ *
+ * @returns True if profile exists, false otherwise
+ *
  * @example
  * const hasProfile = await hasFarmerProfile();
  * if (!hasProfile) {
  *   await createFarmerProfile({ age: 35, gender: "Male" });
  * }
  */
-export const hasFarmerProfile = async () => {
+export const hasFarmerProfile = async (): Promise<boolean> => {
   try {
     const response = await getFarmerInformation();
     return response.data.farmer_profile !== null;
@@ -468,15 +461,14 @@ export const hasFarmerProfile = async () => {
 
 /**
  * Get specific farmer profile field
- * 
- * @param {string} fieldName - Name of the field to retrieve
- * @returns {Promise<any>} Field value or null if not found
- * 
+ *
+ * @returns Field value or null if not found (or falsy)
+ *
  * @example
  * const treeCount = await getFarmerProfileField('tree_count');
  * console.log(treeCount); // 150
  */
-export const getFarmerProfileField = async (fieldName) => {
+export const getFarmerProfileField = async <K extends keyof FarmerProfile>(fieldName: K): Promise<FarmerProfile[K] | null> => {
   try {
     const response = await getFarmerInformation();
     return response.data.farmer_profile?.[fieldName] || null;
@@ -486,19 +478,19 @@ export const getFarmerProfileField = async (fieldName) => {
   }
 };
 
+export interface FarmerInfoBatchUpdate {
+  userInfo?: { full_name?: string; phone?: string; email?: string };
+  personalInfo?: Partial<FarmerProfileFields>;
+  personalLocation?: Partial<FarmerProfileFields>;
+  farmInfo?: Partial<FarmerProfileFields>;
+  farmLocation?: Partial<FarmerProfileFields>;
+  assistance?: string[];
+  image?: string;
+}
+
 /**
  * Batch update multiple farmer information sections
- * 
- * @param {Object} updates - Object containing all updates
- * @param {Object} [updates.userInfo] - User information updates
- * @param {Object} [updates.personalInfo] - Personal information updates
- * @param {Object} [updates.personalLocation] - Personal location updates
- * @param {Object} [updates.farmInfo] - Farm information updates
- * @param {Object} [updates.farmLocation] - Farm location updates
- * @param {string[]} [updates.assistance] - Assistance types
- * @param {string} [updates.image] - Image URL
- * @returns {Promise<Object>} Updated farmer information
- * 
+ *
  * @example
  * const updated = await batchUpdateFarmerInfo({
  *   userInfo: { full_name: "John Doe", phone: "+250788123456" },
@@ -506,23 +498,23 @@ export const getFarmerProfileField = async (fieldName) => {
  *   assistance: ["irrigation", "fertilizers"]
  * });
  */
-export const batchUpdateFarmerInfo = async (updates) => {
-  const allUpdates = {
+export const batchUpdateFarmerInfo = async (updates: FarmerInfoBatchUpdate) => {
+  const allUpdates: FarmerProfileUpdate = {
     ...updates.userInfo,
     ...updates.personalInfo,
     ...updates.personalLocation,
     ...updates.farmInfo,
     ...updates.farmLocation,
   };
-  
+
   if (updates.assistance) {
     allUpdates.assistance = updates.assistance;
   }
-  
+
   if (updates.image) {
     allUpdates.image = updates.image;
   }
-  
+
   return updateFarmerInformation(allUpdates);
 };
 

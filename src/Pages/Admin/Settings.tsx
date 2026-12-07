@@ -1,18 +1,37 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Settings as SettingsIcon, Plus, Pencil, Trash2, RefreshCw, Lock, Search } from 'lucide-react';
-import { listSettings, createSetting, updateSetting, deleteSetting, initializeSettings } from '../../services/settingsService';
+import { listSettings, createSetting, updateSetting, deleteSetting, initializeSettings, type SystemSetting } from '../../services/settingsService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog,
 } from '../../components/Ui/kit';
 
-const DATA_TYPES = ['string', 'number', 'boolean', 'json'];
+type DataType = SystemSetting['data_type'];
+
+const DATA_TYPES: DataType[] = ['string', 'number', 'boolean', 'json'];
 const KEY_PATTERN = /^[a-z0-9_.-]+$/i;
-const emptySetting = () => ({ key: '', value: '', description: '', category: '', data_type: 'string', is_editable: true });
+interface CreateForm {
+  key: string;
+  value: string;
+  description: string;
+  category: string;
+  data_type: DataType;
+  is_editable: boolean;
+}
+
+interface EditForm {
+  key: string;
+  data_type: DataType;
+  value: string;
+  description: string;
+}
+
+const emptySetting = (): CreateForm => ({ key: '', value: '', description: '', category: '', data_type: 'string', is_editable: true });
 
 /** Returns an error message if `value` is not valid for `type`, otherwise null. */
-function validateValue(value, type) {
+function validateValue(value: string | null | undefined, type: DataType): string | null {
   const v = String(value ?? '').trim();
   if (type === 'number') {
     if (v === '' || Number.isNaN(Number(v))) return 'Value must be a number';
@@ -29,7 +48,14 @@ function validateValue(value, type) {
 }
 
 /** Input control that matches the setting's data type. */
-const ValueInput = ({ type, value, onChange, id }) => {
+interface ValueInputProps {
+  type: DataType;
+  value: string;
+  onChange: (value: string) => void;
+  id?: string;
+}
+
+const ValueInput = ({ type, value, onChange, id }: ValueInputProps) => {
   if (type === 'boolean') {
     return (
       <select id={id} className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -58,15 +84,15 @@ const Settings = () => {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [settings, setSettings] = useState([]);
+  const [settings, setSettings] = useState<SystemSetting[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState('');
   const [search, setSearch] = useState('');
   const [initializing, setInitializing] = useState(false);
 
-  const [createForm, setCreateForm] = useState(null);
-  const [editForm, setEditForm] = useState(null);
+  const [createForm, setCreateForm] = useState<CreateForm | null>(null);
+  const [editForm, setEditForm] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -76,7 +102,7 @@ const Settings = () => {
       const data = await listSettings();
       setSettings(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err.message || 'Failed to load settings');
+      setError((err as ApiError).message || 'Failed to load settings');
     } finally {
       setLoading(false);
     }
@@ -104,14 +130,15 @@ const Settings = () => {
       toast.success(res?.created ? `${res.created} default settings created` : 'Default settings already exist');
       await load();
     } catch (err) {
-      toast.error(err.message || 'Failed to initialize settings');
+      toast.error((err as ApiError).message || 'Failed to initialize settings');
     } finally {
       setInitializing(false);
     }
   };
 
-  const submitCreate = async (e) => {
+  const submitCreate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!createForm) return;
     const key = createForm.key.trim();
     if (!key) return toast.error('Key is required');
     if (!KEY_PATTERN.test(key)) return toast.error('Key may only contain letters, numbers, "_", "-" and "."');
@@ -132,17 +159,18 @@ const Settings = () => {
       setCreateForm(null);
       await load();
     } catch (err) {
-      toast.error(err.message || 'Failed to create setting');
+      toast.error((err as ApiError).message || 'Failed to create setting');
     } finally {
       setSaving(false);
     }
   };
 
-  const openEdit = (s) =>
+  const openEdit = (s: SystemSetting) =>
     setEditForm({ key: s.key, data_type: s.data_type || 'string', value: s.value ?? '', description: s.description || '' });
 
-  const submitEdit = async (e) => {
+  const submitEdit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!editForm) return;
     const valueError = validateValue(editForm.value, editForm.data_type);
     if (valueError) return toast.error(valueError);
     setSaving(true);
@@ -152,13 +180,13 @@ const Settings = () => {
       setEditForm(null);
       await load();
     } catch (err) {
-      toast.error(err.message || 'Failed to save setting');
+      toast.error((err as ApiError).message || 'Failed to save setting');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleDelete = async (s) => {
+  const handleDelete = async (s: SystemSetting) => {
     const ok = await confirm(`Delete setting "${s.key}"? Features that read it will fall back to their built-in default.`, {
       title: 'Delete setting',
       confirmLabel: 'Delete',
@@ -169,11 +197,11 @@ const Settings = () => {
       toast.success('Setting deleted');
       await load();
     } catch (err) {
-      toast.error(err.message || 'Failed to delete setting');
+      toast.error((err as ApiError).message || 'Failed to delete setting');
     }
   };
 
-  const renderValue = (s) => {
+  const renderValue = (s: SystemSetting) => {
     const v = s.value ?? '';
     if (v === '') return <span className="text-slate-400">(empty)</span>;
     if (s.data_type === 'boolean') return <Badge tone={v === 'true' ? 'brand' : 'slate'}>{v}</Badge>;
@@ -275,31 +303,31 @@ const Settings = () => {
         >
           <form id="create-setting" onSubmit={submitCreate} className="space-y-4">
             <Field label="Key" required hint='Letters, numbers, "_", "-" and "." only, e.g. max_upload_mb'>
-              <input className={inputClass} value={createForm.key} onChange={(e) => setCreateForm((f) => ({ ...f, key: e.target.value }))} autoFocus />
+              <input className={inputClass} value={createForm.key} onChange={(e) => setCreateForm((f) => f && ({ ...f, key: e.target.value }))} autoFocus />
             </Field>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Data type">
-                <select className={inputClass} value={createForm.data_type} onChange={(e) => setCreateForm((f) => ({ ...f, data_type: e.target.value, value: '' }))}>
+                <select className={inputClass} value={createForm.data_type} onChange={(e) => setCreateForm((f) => f && ({ ...f, data_type: e.target.value as DataType, value: '' }))}>
                   {DATA_TYPES.map((t) => (
                     <option key={t} value={t}>{t}</option>
                   ))}
                 </select>
               </Field>
               <Field label="Category">
-                <input className={inputClass} list="setting-categories" placeholder="general" value={createForm.category} onChange={(e) => setCreateForm((f) => ({ ...f, category: e.target.value }))} />
+                <input className={inputClass} list="setting-categories" placeholder="general" value={createForm.category} onChange={(e) => setCreateForm((f) => f && ({ ...f, category: e.target.value }))} />
                 <datalist id="setting-categories">
                   {categories.map((c) => <option key={c} value={c} />)}
                 </datalist>
               </Field>
             </div>
             <Field label="Value" required>
-              <ValueInput type={createForm.data_type} value={createForm.value} onChange={(v) => setCreateForm((f) => ({ ...f, value: v }))} />
+              <ValueInput type={createForm.data_type} value={createForm.value} onChange={(v) => setCreateForm((f) => f && ({ ...f, value: v }))} />
             </Field>
             <Field label="Description">
-              <textarea className={textareaClass} value={createForm.description} onChange={(e) => setCreateForm((f) => ({ ...f, description: e.target.value }))} />
+              <textarea className={textareaClass} value={createForm.description} onChange={(e) => setCreateForm((f) => f && ({ ...f, description: e.target.value }))} />
             </Field>
             <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500" checked={createForm.is_editable} onChange={(e) => setCreateForm((f) => ({ ...f, is_editable: e.target.checked }))} />
+              <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500" checked={createForm.is_editable} onChange={(e) => setCreateForm((f) => f && ({ ...f, is_editable: e.target.checked }))} />
               Editable later (untick to make it read-only)
             </label>
           </form>
@@ -320,10 +348,10 @@ const Settings = () => {
         >
           <form id="edit-setting" onSubmit={submitEdit} className="space-y-4">
             <Field label="Value" required>
-              <ValueInput type={editForm.data_type} value={editForm.value} onChange={(v) => setEditForm((f) => ({ ...f, value: v }))} />
+              <ValueInput type={editForm.data_type} value={editForm.value} onChange={(v) => setEditForm((f) => f && ({ ...f, value: v }))} />
             </Field>
             <Field label="Description">
-              <textarea className={textareaClass} value={editForm.description} onChange={(e) => setEditForm((f) => ({ ...f, description: e.target.value }))} />
+              <textarea className={textareaClass} value={editForm.description} onChange={(e) => setEditForm((f) => f && ({ ...f, description: e.target.value }))} />
             </Field>
           </form>
         </Dialog>

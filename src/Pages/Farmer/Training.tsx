@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GraduationCap, Video, FileText, ListChecks, HelpCircle, BookOpen, Search, ExternalLink } from 'lucide-react';
-import { listTraining, getTraining } from '../../services/trainingService';
+import { listTraining, getTraining, type TrainingContent, type TrainingSummary } from '../../services/trainingService';
 import { useToast } from '../../components/Ui/Toast';
-import { Page, PageHeader, Card, Badge, inputClass, EmptyState, ErrorState, Spinner, Dialog, Tabs } from '../../components/Ui/kit';
+import { Page, PageHeader, Card, Badge, inputClass, EmptyState, ErrorState, Spinner, Dialog, Tabs, type IconType, type TabItem } from '../../components/Ui/kit';
 import { formatDate, errMsg } from './farmerShared';
 
-const TYPES = [
+const TYPES: TabItem[] = [
   { id: '', label: 'All' },
   { id: 'article', label: 'Articles', icon: FileText },
   { id: 'video', label: 'Videos', icon: Video },
@@ -13,18 +13,19 @@ const TYPES = [
   { id: 'checklist', label: 'Checklists', icon: ListChecks },
   { id: 'faq', label: 'FAQ', icon: HelpCircle },
 ];
-const typeIcon = (t) => TYPES.find((x) => x.id === t)?.icon || FileText;
-const isUrl = (s) => typeof s === 'string' && /^https?:\/\/\S+$/.test(s.trim());
+const typeIcon = (t: string): IconType => TYPES.find((x) => x.id === t)?.icon || FileText;
+const isUrl = (s: unknown): s is string => typeof s === 'string' && /^https?:\/\/\S+$/.test(s.trim());
 
 export default function Training() {
   const toast = useToast();
   const [type, setType] = useState('');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const [items, setItems] = useState([]);
+  const [items, setItems] = useState<TrainingSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [selected, setSelected] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  /** The list item while its full record (with `content`) loads. */
+  const [selected, setSelected] = useState<TrainingSummary | TrainingContent | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
   useEffect(() => {
@@ -48,7 +49,7 @@ export default function Training() {
     load();
   }, [load]);
 
-  const open = async (item) => {
+  const open = async (item: TrainingSummary) => {
     setSelected(item);
     setDetailLoading(true);
     try {
@@ -61,7 +62,7 @@ export default function Training() {
     }
   };
 
-  const content = selected?.content;
+  const content = selected && 'content' in selected ? selected.content : undefined;
 
   return (
     <Page>

@@ -1,44 +1,77 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { TrendingUp, Plus, RefreshCw, Pencil, BarChart3, ListChecks, Scale, Target } from 'lucide-react';
 import {
   listForecastsPage, createForecast, updateForecast, compareForecast, getRegionalForecast,
+  type ForecastComparison, type ForecastInput, type HarvestForecast, type RegionalForecast,
 } from '../../services/forecastingService';
+import type { Farm, FarmLocation } from '../../services/farmsService';
+import type { ApiError } from '../../services/apiClient';
 import { FarmerFarmPicker } from './DiseaseCases';
 import { RWANDA_PROVINCES, RWANDA_DISTRICTS } from '../../utils/rwanda';
 import { useToast } from '../../components/Ui/Toast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, textareaClass,
-  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs,
+  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, Tabs, type Tone,
 } from '../../components/Ui/kit';
 
 const PAGE_SIZE = 15;
 const THIS_YEAR = new Date().getFullYear();
 const YEARS = [THIS_YEAR + 1, THIS_YEAR, THIS_YEAR - 1, THIS_YEAR - 2, THIS_YEAR - 3];
 const SEASONS = ['Season A (Sep–Feb)', 'Season B (Mar–Aug)', 'Full year'];
-const ACCURACY = { on_track: { label: 'On track', tone: 'brand' }, over: { label: 'Over forecast', tone: 'blue' }, under: { label: 'Under forecast', tone: 'amber' } };
+const ACCURACY: Record<ForecastComparison['accuracy_rating'], { label: string; tone: Tone }> = { on_track: { label: 'On track', tone: 'brand' }, over: { label: 'Over forecast', tone: 'blue' }, under: { label: 'Under forecast', tone: 'amber' } };
 
-const kg = (n) => (n === null || n === undefined ? '—' : `${Math.round(Number(n)).toLocaleString()} kg`);
-const pct = (n) => (n === null || n === undefined ? '—' : `${Number(n) > 0 ? '+' : ''}${Number(n).toFixed(1)}%`);
-const target = (f) => f.farm?.farmName || [f.district, f.province].filter(Boolean).join(', ') || 'Unspecified';
-const emptyCreate = () => ({
+const kg = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${Math.round(Number(n)).toLocaleString()} kg`);
+const pct = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${Number(n) > 0 ? '+' : ''}${Number(n).toFixed(1)}%`);
+const target = (f: HarvestForecast) => f.farm?.farmName || [f.district, f.province].filter(Boolean).join(', ') || 'Unspecified';
+type ForecastTab = 'forecasts' | 'compare' | 'regional';
+type Scope = 'farm' | 'region';
+
+interface CreateForm {
+  scope: Scope;
+  farmer_id: string;
+  farm_id: string;
+  farm: Farm | null;
+  province: string;
+  district: string;
+  forecast_year: string;
+  forecast_season: string;
+  predicted_kg: string;
+  confidence_pct: string;
+  basis: string;
+  notes: string;
+}
+
+interface EditForm {
+  id: string;
+  number: string;
+  target: string;
+  predicted_kg: string;
+  actual_kg: number | string;
+  confidence_pct: string;
+  forecast_season: string;
+  basis: string;
+  notes: string;
+}
+
+const emptyCreate = (): CreateForm => ({
   scope: 'farm', farmer_id: '', farm_id: '', farm: null, province: '', district: '',
   forecast_year: String(THIS_YEAR), forecast_season: '', predicted_kg: '', confidence_pct: '70', basis: '', notes: '',
 });
 
 export default function Forecasting() {
   const toast = useToast();
-  const [tab, setTab] = useState('forecasts');
+  const [tab, setTab] = useState<ForecastTab>('forecasts');
   const [year, setYear] = useState(String(THIS_YEAR));
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState<HarvestForecast[]>([]);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
-  const [compare, setCompare] = useState([]);
-  const [regional, setRegional] = useState([]);
+  const [compare, setCompare] = useState<ForecastComparison[]>([]);
+  const [regional, setRegional] = useState<RegionalForecast[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const [form, setForm] = useState(null);
-  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState<CreateForm | null>(null);
+  const [editing, setEditing] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -56,7 +89,7 @@ export default function Forecasting() {
       setCompare(cmp);
       setRegional(reg);
     } catch (err) {
-      setError(err.message || 'Failed to load forecasts');
+      setError((err as ApiError).message || 'Failed to load forecasts');
     } finally {
       setLoading(false);
     }
@@ -69,9 +102,10 @@ export default function Forecasting() {
   const totalActual = regional.reduce((s, r) => s + (r.total_actual_kg || 0), 0);
   const onTrack = compare.filter((c) => c.accuracy_rating === 'on_track').length;
 
-  const submitCreate = async (e) => {
+  const submitCreate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = form;
+    if (!f) return;
     if (f.scope === 'farm' && !f.farm_id) return toast.error('Select the farmer and farm');
     if (f.scope === 'region' && !f.province) return toast.error('Select a province');
     const predicted = Number(f.predicted_kg);
@@ -79,8 +113,8 @@ export default function Forecasting() {
     const confidence = Number(f.confidence_pct);
     if (f.confidence_pct !== '' && (!Number.isFinite(confidence) || confidence < 0 || confidence > 100)) return toast.error('Confidence must be 0–100%');
 
-    const loc = f.scope === 'farm' ? f.farm?.location || {} : { province: f.province, district: f.district };
-    const payload = {
+    const loc: FarmLocation = f.scope === 'farm' ? f.farm?.location || {} : { province: f.province, district: f.district };
+    const payload: ForecastInput = {
       forecast_year: Number(f.forecast_year),
       predicted_kg: predicted,
       confidence_pct: f.confidence_pct === '' ? undefined : confidence,
@@ -91,7 +125,7 @@ export default function Forecasting() {
       basis: f.basis.trim() || undefined,
       notes: f.notes.trim() || undefined,
     };
-    Object.keys(payload).forEach((k) => payload[k] === undefined && delete payload[k]);
+    (Object.keys(payload) as (keyof ForecastInput)[]).forEach((k) => payload[k] === undefined && delete payload[k]);
     setSaving(true);
     try {
       const created = await createForecast(payload);
@@ -100,21 +134,22 @@ export default function Forecasting() {
       if (String(payload.forecast_year) !== year) setYear(String(payload.forecast_year));
       else { setPage(1); load(); }
     } catch (err) {
-      toast.error(err.message || 'Failed to create forecast');
+      toast.error((err as ApiError).message || 'Failed to create forecast');
     } finally {
       setSaving(false);
     }
   };
 
-  const submitEdit = async (e) => {
+  const submitEdit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = editing;
+    if (!f) return;
     const predicted = Number(f.predicted_kg);
     if (f.predicted_kg === '' || !Number.isFinite(predicted) || predicted < 0) return toast.error('Predicted yield must be a positive number');
     if (f.actual_kg !== '' && (!Number.isFinite(Number(f.actual_kg)) || Number(f.actual_kg) < 0)) return toast.error('Actual harvest must be a positive number');
     const confidence = Number(f.confidence_pct);
     if (f.confidence_pct === '' || !Number.isFinite(confidence) || confidence < 0 || confidence > 100) return toast.error('Confidence must be 0–100%');
-    const payload = {
+    const payload: ForecastInput = {
       predicted_kg: predicted,
       confidence_pct: confidence,
       forecast_season: f.forecast_season,
@@ -129,13 +164,13 @@ export default function Forecasting() {
       setEditing(null);
       load();
     } catch (err) {
-      toast.error(err.message || 'Failed to update forecast');
+      toast.error((err as ApiError).message || 'Failed to update forecast');
     } finally {
       setSaving(false);
     }
   };
 
-  const openEdit = (f) => setEditing({
+  const openEdit = (f: HarvestForecast) => setEditing({
     id: f.id, number: f.forecast_number, target: target(f), predicted_kg: String(f.predicted_kg ?? ''), actual_kg: f.actual_kg ?? '',
     confidence_pct: String(f.confidence_pct ?? 70), forecast_season: f.forecast_season || '', basis: f.basis || '', notes: f.notes || '',
   });
@@ -257,7 +292,7 @@ export default function Forecasting() {
           <form id="forecast-form" onSubmit={submitCreate} className="space-y-4" noValidate>
             <Tabs tabs={[{ id: 'farm', label: 'Single farm' }, { id: 'region', label: 'Region' }]} value={form.scope} onChange={(scope) => setForm({ ...form, scope })} />
             {form.scope === 'farm' ? (
-              <FarmerFarmPicker farmerId={form.farmer_id} farmId={form.farm_id} onChange={(v) => setForm((f) => ({ ...f, ...v }))} />
+              <FarmerFarmPicker farmerId={form.farmer_id} farmId={form.farm_id} onChange={(v) => setForm((f) => (f ? { ...f, ...v } : f))} />
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label="Province" required>

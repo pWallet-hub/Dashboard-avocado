@@ -1,4 +1,4 @@
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, type Mock } from 'vitest';
 import * as marketStorageService from './marketStorageService';
 
 // Mock the apiClient
@@ -12,12 +12,15 @@ vi.mock('./apiClient', () => {
   
   return {
     default: mockApiClient,
-    extractData: (response) => response.data,
+    extractData: (response: { data: unknown }) => response.data,
   };
 });
 
 // Import the mocked apiClient
 import apiClient from './apiClient';
+
+// The mocked client: plain vi.fn()s, so tests can resolve them with partial responses.
+const api = apiClient as unknown as { get: Mock; post: Mock; put: Mock; delete: Mock };
 
 describe('marketStorageService', () => {
   beforeEach(() => {
@@ -29,7 +32,7 @@ describe('marketStorageService', () => {
     it('should fetch suppliers from the API', async () => {
       // Arrange
       const mockSuppliers = [{ id: '1', name: 'Test Supplier' }];
-      apiClient.get.mockResolvedValue({ data: mockSuppliers });
+      api.get.mockResolvedValue({ data: mockSuppliers });
 
       // Act
       const result = await marketStorageService.getSuppliers();
@@ -42,7 +45,7 @@ describe('marketStorageService', () => {
     it('should handle errors when fetching suppliers', async () => {
       // Arrange
       const errorMessage = 'Network error';
-      apiClient.get.mockRejectedValue(new Error(errorMessage));
+      api.get.mockRejectedValue(new Error(errorMessage));
 
       // Act & Assert
       await expect(marketStorageService.getSuppliers()).rejects.toThrow(errorMessage);
@@ -54,7 +57,7 @@ describe('marketStorageService', () => {
       // Arrange
       const newSupplier = { name: 'New Supplier' };
       const createdSupplier = { id: '1', ...newSupplier };
-      apiClient.post.mockResolvedValue({ data: createdSupplier });
+      api.post.mockResolvedValue({ data: createdSupplier });
 
       // Act
       const result = await marketStorageService.createSupplier(newSupplier);
@@ -65,9 +68,9 @@ describe('marketStorageService', () => {
     });
 
     it('should throw an error if supplier data is invalid', async () => {
-      // Act & Assert
-      await expect(marketStorageService.createSupplier(null)).rejects.toThrow('Valid supplier data is required');
-      await expect(marketStorageService.createSupplier('invalid')).rejects.toThrow('Valid supplier data is required');
+      // Act & Assert (untyped JS callers can pass anything)
+      await expect(marketStorageService.createSupplier(null as never)).rejects.toThrow('Valid supplier data is required');
+      await expect(marketStorageService.createSupplier('invalid' as never)).rejects.toThrow('Valid supplier data is required');
     });
   });
 
@@ -75,7 +78,7 @@ describe('marketStorageService', () => {
     it('should fetch shop inventory from the API', async () => {
       // Arrange
       const mockInventory = [{ id: '1', productName: 'Test Product' }];
-      apiClient.get.mockResolvedValue({ data: mockInventory });
+      api.get.mockResolvedValue({ data: mockInventory });
 
       // Act
       const result = await marketStorageService.getShopInventory();
@@ -89,9 +92,9 @@ describe('marketStorageService', () => {
   describe('addToShopInventory', () => {
     it('should add an item to shop inventory', async () => {
       // Arrange
-      const newItem = { productName: 'New Product' };
+      const newItem = { name: 'New Product' };
       const addedItem = { id: '1', ...newItem };
-      apiClient.post.mockResolvedValue({ data: addedItem });
+      api.post.mockResolvedValue({ data: addedItem });
 
       // Act
       const result = await marketStorageService.addToShopInventory(newItem);
@@ -102,9 +105,9 @@ describe('marketStorageService', () => {
     });
 
     it('should throw an error if item data is invalid', async () => {
-      // Act & Assert
-      await expect(marketStorageService.addToShopInventory(null)).rejects.toThrow('Valid inventory item data is required');
-      await expect(marketStorageService.addToShopInventory('invalid')).rejects.toThrow('Valid inventory item data is required');
+      // Act & Assert (untyped JS callers can pass anything)
+      await expect(marketStorageService.addToShopInventory(null as never)).rejects.toThrow('Valid inventory item data is required');
+      await expect(marketStorageService.addToShopInventory('invalid' as never)).rejects.toThrow('Valid inventory item data is required');
     });
   });
 

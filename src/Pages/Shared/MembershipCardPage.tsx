@@ -2,14 +2,28 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { IdCard, Printer, Link2, ExternalLink, RefreshCw, ShieldCheck, CalendarClock, ScanLine, Store, RotateCcw, AlertTriangle } from 'lucide-react';
 import MembershipCard from '../../components/Profile/MembershipCard';
-import { getMyCard, getMyAgentCard, getFarmerCard, renewMembership, MEMBERSHIP_STATUS } from '../../services/membershipService';
+import {
+  getMyCard, getMyAgentCard, getFarmerCard, renewMembership, MEMBERSHIP_STATUS, type MembershipCard as Card_,
+} from '../../services/membershipService';
 import { regenerateQRToken } from '../../services/profileAccessService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
-import { Page, PageHeader, Card, Badge, Button, Spinner, ErrorState } from '../../components/Ui/kit';
+import { Page, PageHeader, Card, Badge, Button, Spinner, ErrorState, type Tone } from '../../components/Ui/kit';
 
-const fmt = (d) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '—');
-const daysLeft = (d) => (d ? Math.ceil((new Date(d).getTime() - Date.now()) / 864e5) : null);
+type CardRole = 'farmer' | 'agent-self' | 'admin' | 'agent';
+
+interface MembershipCardPageProps {
+  role?: CardRole;
+}
+
+interface CardState {
+  loading: boolean;
+  card?: Card_;
+  error?: string | null;
+}
+
+const fmt = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '—');
+const daysLeft = (d: string | null | undefined) => (d ? Math.ceil((new Date(d).getTime() - Date.now()) / 864e5) : null);
 
 const STEPS = [
   { icon: Store, title: 'Show it when you sell', text: 'At collection centres, markets and to buyers, show your card to prove you are a registered ASR grower.' },
@@ -25,21 +39,21 @@ const STEPS = [
  *  - Staff:  /dashboard/{admin|agent}/member-card/:userId (print, renew, replace).
  *            Admins opening an agent get that agent's staff card.
  */
-export default function MembershipCardPage({ role = 'farmer' }) {
+export default function MembershipCardPage({ role = 'farmer' }: MembershipCardPageProps) {
   const { userId } = useParams();
   const toast = useToast();
   const confirm = useConfirm();
   const staff = role === 'admin' || role === 'agent';
-  const [state, setState] = useState({ loading: true });
+  const [state, setState] = useState<CardState>({ loading: true });
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
-      const card = staff ? await getFarmerCard(userId) : role === 'agent-self' ? await getMyAgentCard() : await getMyCard();
+      const card = staff ? await getFarmerCard(userId as string) /* staff routes always carry :userId */ : role === 'agent-self' ? await getMyAgentCard() : await getMyCard();
       setState({ loading: false, card });
     } catch (error) {
-      setState({ loading: false, error: error.message });
+      setState({ loading: false, error: (error as Error).message });
     }
   }, [staff, role, userId]);
 
@@ -49,10 +63,12 @@ export default function MembershipCardPage({ role = 'farmer' }) {
 
   const card = state.card;
   const agentCard = card?.kind === 'agent';
-  const meta = card ? (agentCard && card.status === 'active' ? { label: 'Active staff', tone: 'brand' } : MEMBERSHIP_STATUS[card.status] || MEMBERSHIP_STATUS.active) : null;
-  const left = card ? daysLeft(card.valid_until) : null;
+  const meta: { label: string; tone: Tone } | null = card ? (agentCard && card.status === 'active' ? { label: 'Active staff', tone: 'brand' } : MEMBERSHIP_STATUS[card.status] || MEMBERSHIP_STATUS.active) : null;
+  // Agent cards have no valid_until: daysLeft(undefined) is null.
+  const left = card ? daysLeft(card.kind !== 'agent' ? card.valid_until : undefined) : null;
 
   const copyLink = async () => {
+    if (!card) return;
     try {
       await navigator.clipboard.writeText(card.verify_url);
       toast.success('Verification link copied');
@@ -62,19 +78,21 @@ export default function MembershipCardPage({ role = 'farmer' }) {
   };
 
   const renew = async () => {
+    if (!card) return;
     if (!(await confirm(`Renew ${card.full_name}'s membership for one more year?`, { confirmLabel: 'Renew' }))) return;
     setBusy('renew');
     try {
       setState({ loading: false, card: await renewMembership(card.user_id) });
       toast.success('Membership renewed for one year');
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setBusy('');
     }
   };
 
   const replace = async () => {
+    if (!card) return;
     if (!(await confirm('Replace this card? The QR code on the old card will stop working at once. Print the new card afterwards.', { confirmLabel: 'Replace card' }))) return;
     setBusy('replace');
     try {
@@ -82,7 +100,7 @@ export default function MembershipCardPage({ role = 'farmer' }) {
       await load();
       toast.success('New card issued — print it now');
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setBusy('');
     }
@@ -129,7 +147,7 @@ export default function MembershipCardPage({ role = 'farmer' }) {
               <div className="space-y-3 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500">{agentCard ? 'Status' : 'Membership'}</span>
-                  <Badge tone={meta.tone}>{meta.label}</Badge>
+                  <Badge tone={meta?.tone}>{meta?.label}</Badge>
                 </div>
                 <div className="flex items-center justify-between"><span className="text-slate-500">{agentCard ? 'Staff number' : 'Member number'}</span><span className="font-mono font-semibold text-slate-900">{card.member_code}</span></div>
                 {agentCard ? (
@@ -153,7 +171,7 @@ export default function MembershipCardPage({ role = 'farmer' }) {
                     {staff ? 'Renew the membership, then print the card again.' : 'Ask your VBA (field agent) to renew your membership, then print your card again.'}
                   </p>
                 )}
-                {!card.profile_verified && !staff && !agentCard && (
+                {!(card.kind !== 'agent' && card.profile_verified) && !staff && !agentCard && (
                   <p className="text-xs text-slate-500">
                     Complete your <Link to="/dashboard/farmer/profile" className="font-medium text-brand-700 hover:underline">profile</Link> and add a photo — your VBA verifies it on the next visit.
                   </p>

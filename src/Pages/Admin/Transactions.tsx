@@ -1,22 +1,31 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Receipt, Eye, Coins, Hash, Percent, CheckCircle2 } from 'lucide-react';
-import { listTransactionsPage, getTransactionsSummary, getTransactionById, updateTransactionStatus } from '../../services/marketStorageService';
+import {
+  listTransactionsPage, getTransactionsSummary, getTransactionById, updateTransactionStatus,
+  type QueryParams, type Transaction, type TransactionStatus, type TransactionType, type TransactionsSummary,
+} from '../../services/marketStorageService';
+import type { Pagination as PageMeta } from '../../services/usersService';
+import type { ApiError } from '../../services/apiClient';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
+  type Tone,
 } from '../../components/Ui/kit';
 
 const PAGE_SIZE = 15;
-const STATUSES = ['pending', 'processing', 'completed', 'failed', 'cancelled'];
-const TYPES = ['payment', 'refund', 'adjustment', 'fee', 'commission'];
-const statusTone = { completed: 'brand', pending: 'amber', processing: 'blue', failed: 'rose', cancelled: 'slate' };
-const label = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
-const money = (n, cur = 'RWF') => `${Math.round(Number(n) || 0).toLocaleString()} ${cur}`;
-const fmt = (v) => (v ? new Date(v).toLocaleString() : '—');
-const errMsg = (e, fb) => e?.response?.data?.message || e?.message || fb;
+const STATUSES: TransactionStatus[] = ['pending', 'processing', 'completed', 'failed', 'cancelled'];
+const TYPES: TransactionType[] = ['payment', 'refund', 'adjustment', 'fee', 'commission'];
+const statusTone: Record<TransactionStatus, Tone> = { completed: 'brand', pending: 'amber', processing: 'blue', failed: 'rose', cancelled: 'slate' };
+const label = (s: string | null | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
+const money = (n: unknown, cur = 'RWF') => `${Math.round(Number(n) || 0).toLocaleString()} ${cur}`;
+const fmt = (v: string | null | undefined) => (v ? new Date(v).toLocaleString() : '—');
+const errMsg = (e: unknown, fb: string) => {
+  const err = e as ApiError | null | undefined;
+  return err?.response?.data?.message || err?.message || fb;
+};
 
-const Detail = ({ label: l, value }) => (
+const Detail = ({ label: l, value }: { label: ReactNode; value: ReactNode }) => (
   <div>
     <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{l}</dt>
     <dd className="mt-0.5 break-words text-sm text-slate-900">{value === null || value === undefined || value === '' ? '—' : value}</dd>
@@ -26,23 +35,23 @@ const Detail = ({ label: l, value }) => (
 export default function Transactions() {
   const toast = useToast();
   const confirm = useConfirm();
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [rows, setRows] = useState<Transaction[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageMeta>>({});
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
-  const [type, setType] = useState('');
+  const [status, setStatus] = useState<TransactionStatus | ''>('');
+  const [type, setType] = useState<TransactionType | ''>('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [summary, setSummary] = useState(null);
-  const [selected, setSelected] = useState(null);
-  const [newStatus, setNewStatus] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<TransactionsSummary | null>(null);
+  const [selected, setSelected] = useState<Transaction | null>(null);
+  const [newStatus, setNewStatus] = useState<TransactionStatus | ''>('');
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const params = { page, limit: PAGE_SIZE };
+      const params: QueryParams = { page, limit: PAGE_SIZE };
       if (status) params.status = status;
       if (type) params.type = type;
       const res = await listTransactionsPage(params);
@@ -63,7 +72,7 @@ export default function Transactions() {
   useEffect(() => { loadSummary(); }, [loadSummary]);
   useEffect(() => { setPage(1); }, [status, type]);
 
-  const open = async (tx) => {
+  const open = async (tx: Transaction) => {
     setSelected(tx);
     setNewStatus(tx.status);
     try {
@@ -75,9 +84,9 @@ export default function Transactions() {
   };
 
   const saveStatus = async () => {
-    if (newStatus === selected.status) return;
+    if (!selected || !newStatus || newStatus === selected.status) return;
     const ok = await confirm(`Change ${selected.transaction_number} from ${selected.status} to ${newStatus}?`, {
-      confirmLabel: 'Update status', danger: ['failed', 'cancelled'].includes(newStatus),
+      confirmLabel: 'Update status', danger: newStatus === 'failed' || newStatus === 'cancelled',
     });
     if (!ok) return;
     setSaving(true);
@@ -108,10 +117,10 @@ export default function Transactions() {
         <StatCard label="Fees collected" value={summary ? money(summary.total?.fees) : '—'} icon={Percent} tone="slate" />
       </StatGrid>
 
-      {summary?.byType?.length > 0 && (
+      {(summary?.byType?.length ?? 0) > 0 && (
         <Card title="By type">
           <div className="flex flex-wrap gap-3">
-            {summary.byType.map((t) => (
+            {summary?.byType.map((t) => (
               <div key={t.type} className="rounded-xl bg-slate-50 px-4 py-3">
                 <p className="text-xs text-slate-500">{label(t.type)} · {t.count}</p>
                 <p className="text-sm font-semibold text-slate-900">{money(t.amount)}</p>
@@ -123,11 +132,11 @@ export default function Transactions() {
 
       <Card padded={false}>
         <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-2 lg:w-[28rem]">
-          <select className={inputClass} aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <select className={inputClass} aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as TransactionStatus | '')}>
             <option value="">All statuses</option>
             {STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}
           </select>
-          <select className={inputClass} aria-label="Type" value={type} onChange={(e) => setType(e.target.value)}>
+          <select className={inputClass} aria-label="Type" value={type} onChange={(e) => setType(e.target.value as TransactionType | '')}>
             <option value="">All types</option>
             {TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}
           </select>
@@ -182,7 +191,7 @@ export default function Transactions() {
               <div className="sm:col-span-3"><Detail label="Description" value={selected.description} /></div>
             </dl>
             <Field label="Status">
-              <select className={inputClass} value={newStatus} onChange={(e) => setNewStatus(e.target.value)}>
+              <select className={inputClass} value={newStatus} onChange={(e) => setNewStatus(e.target.value as TransactionStatus)}>
                 {STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}
               </select>
             </Field>

@@ -1,20 +1,37 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 
-const ToastContext = createContext(null);
+type ToastType = 'success' | 'error' | 'info';
+
+interface ToastItem {
+  id: number;
+  message: ReactNode;
+  type: ToastType;
+}
+
+/** Show a toast; returns its id. duration is in ms (default 4000). */
+type ShowToast = (message: ReactNode, duration?: number) => number;
+
+export interface ToastApi {
+  success: ShowToast;
+  error: ShowToast;
+  info: ShowToast;
+}
+
+const ToastContext = createContext<ToastApi | null>(null);
 
 let idCounter = 0;
 
-export function ToastProvider({ children }) {
-  const [toasts, setToasts] = useState([]);
-  const timers = useRef({});
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
 
-  const removeToast = useCallback((id) => {
+  const removeToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
     clearTimeout(timers.current[id]);
     delete timers.current[id];
   }, []);
 
-  const showToast = useCallback((message, type = 'info', duration = 4000) => {
+  const showToast = useCallback((message: ReactNode, type: ToastType = 'info', duration = 4000) => {
     const id = ++idCounter;
     setToasts((prev) => [...prev, { id, message, type }]);
     timers.current[id] = setTimeout(() => removeToast(id), duration);
@@ -23,7 +40,7 @@ export function ToastProvider({ children }) {
 
   // Memoized so consumers can safely list `toast` in hook dependency arrays
   // without re-running effects (and re-fetching) every time a toast appears.
-  const toast = useMemo(() => ({
+  const toast = useMemo<ToastApi>(() => ({
     success: (message, duration) => showToast(message, 'success', duration),
     error: (message, duration) => showToast(message, 'error', duration),
     info: (message, duration) => showToast(message, 'info', duration),
@@ -52,7 +69,7 @@ export function ToastProvider({ children }) {
   );
 }
 
-export function useToast() {
+export function useToast(): ToastApi {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error('useToast must be used within a ToastProvider');
   return ctx;

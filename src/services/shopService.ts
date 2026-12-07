@@ -1,28 +1,118 @@
-import apiClient from './apiClient';
+import apiClient, { type ApiEnvelope, type ApiError } from './apiClient';
+import type { Product } from './productsService';
+import type { Order, PaymentMethod } from './orderService';
 
 /**
  * Shop Management Service
  * Handles all shop-related API operations
  * Base URL: /api/shops
+ *
+ * Every function returns the whole API envelope ({ success, data, message, meta }).
+ * Types mirror dash-api src/routes/shops.ts and the Shop model in prisma/schema.prisma.
  */
+
+/** ISO 8601 timestamp as sent by the API. */
+type Timestamp = string;
+
+export interface Shop {
+  /** UUID. Also the supplier_id of the shop's products. */
+  id: string;
+  /** Number used in /shops/:id URLs. */
+  shop_number: number;
+  shopName: string;
+  description: string;
+  province: string;
+  district: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  can_sell: boolean;
+  /** Wallet balance (RWF). */
+  balance: number;
+  created_by: string;
+  manager_id: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  /** Included by list, get, create and update. */
+  creator?: { full_name: string; email: string };
+}
+
+export interface ShopCreate {
+  shopName: string;
+  description: string;
+  province: string;
+  district: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+}
+
+export type ShopUpdate = Partial<ShopCreate> & {
+  /** Admins only; null or '' removes the manager. */
+  manager_id?: string | null;
+};
+
+/** A wallet top-up or adjustment (a Transaction row of type "adjustment"). */
+export interface ShopWalletTransaction {
+  id: string;
+  transaction_number: string;
+  order_id: string | null;
+  service_request_id: string | null;
+  payer_id: string;
+  payee_id: string;
+  amount: number;
+  currency: string;
+  type: string;
+  status: string;
+  payment_method: PaymentMethod;
+  reference_number: string | null;
+  description: string | null;
+  fees: number;
+  net_amount: number;
+  processed_at: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface ShopAnalytics {
+  totalProducts: number;
+  totalOrders: number;
+  totalSales: number;
+  totalRevenue: number;
+  lowStockProducts: number;
+  outOfStockProducts: number;
+}
+
+export interface ShopWalletTopup {
+  amount: number;
+  description?: string;
+  payment_method?: PaymentMethod;
+}
+
+/** Query params passed straight through (page, limit, status, from, to, search …). */
+export type ShopQuery = Record<string, string | number | undefined>;
+
+/** Shop number (or, for update/delete, the id the caller has). */
+type ShopRef = number | string;
 
 const SHOP_API_BASE = '/shops';
 
 /**
  * Helper function to retry API calls with exponential backoff
- * @param {Function} fn - Async function to retry
- * @param {number} retries - Number of retry attempts (default: 2)
- * @param {number} delay - Initial delay in ms (default: 1000)
- * @returns {Promise<any>} Result of the function
+ * @param fn - Async function to retry
+ * @param retries - Number of retry attempts (default: 2)
+ * @param delay - Initial delay in ms (default: 1000)
+ * @returns Result of the function
  */
-const retryWithBackoff = async (fn, retries = 2, delay = 1000) => {
+const retryWithBackoff = async <T>(fn: () => Promise<T>, retries = 2, delay = 1000): Promise<T> => {
   try {
     return await fn();
   } catch (error) {
-    if (retries === 0 || error.response?.status === 401 || error.response?.status === 403) {
+    const status = (error as ApiError).response?.status;
+    if (retries === 0 || status === 401 || status === 403) {
       throw error;
     }
-    
+
     await new Promise(resolve => setTimeout(resolve, delay));
     return retryWithBackoff(fn, retries - 1, delay * 2);
   }
@@ -30,12 +120,12 @@ const retryWithBackoff = async (fn, retries = 2, delay = 1000) => {
 
 /**
  * Create a new shop (Admin only)
- * @param {Object} shopData - Shop data
- * @returns {Promise<Object>} Created shop data
+ * @param shopData - Shop data
+ * @returns Created shop data
  */
-export const createShop = async (shopData) => {
+export const createShop = async (shopData: ShopCreate): Promise<ApiEnvelope<Shop>> => {
   try {
-    const response = await apiClient.post(`${SHOP_API_BASE}/addshop`, shopData);
+    const response = await apiClient.post<ApiEnvelope<Shop>>(`${SHOP_API_BASE}/addshop`, shopData);
     return response.data;
   } catch (error) {
     console.error('Error creating shop:', error);
@@ -45,26 +135,27 @@ export const createShop = async (shopData) => {
 
 /**
  * Get all shops
- * @returns {Promise<Object>} Response with shops data
+ * @returns Response with shops data
  */
-export const getAllShops = async () => {
+export const getAllShops = async (): Promise<ApiEnvelope<Shop[]>> => {
   try {
-    
+
     const response = await retryWithBackoff(async () => {
-      return await apiClient.get(SHOP_API_BASE);
+      return await apiClient.get<ApiEnvelope<Shop[]>>(SHOP_API_BASE);
     });
-    
-    
+
+
     // API returns: { success: true, data: [...], message: "Shops retrieved successfully", meta: {...} }
     return response.data;
   } catch (error) {
+    const err = error as ApiError;
     console.error('❌ Error fetching shops:', error);
-    console.error('❌ Error response:', error.response?.data);
-    console.error('❌ Error status:', error.response?.status);
-    console.error('❌ Error message:', error.message);
-    
+    console.error('❌ Error response:', err.response?.data);
+    console.error('❌ Error status:', err.response?.status);
+    console.error('❌ Error message:', err.message);
+
     // Provide more helpful error messages
-    if (error.message?.includes('timeout')) {
+    if (err.message?.includes('timeout')) {
       throw new Error('Request timeout. The backend server may be starting up. Please try again in a moment.');
     }
     throw error;
@@ -73,12 +164,12 @@ export const getAllShops = async () => {
 
 /**
  * Get single shop by ID
- * @param {number} id - Shop ID
- * @returns {Promise<Object>} Shop data
+ * @param id - Shop number
+ * @returns Shop data
  */
-export const getShopById = async (id) => {
+export const getShopById = async (id: ShopRef): Promise<ApiEnvelope<Shop>> => {
   try {
-    const response = await apiClient.get(`${SHOP_API_BASE}/${id}`);
+    const response = await apiClient.get<ApiEnvelope<Shop>>(`${SHOP_API_BASE}/${id}`);
     return response.data;
   } catch (error) {
     console.error('Error fetching shop:', error);
@@ -88,13 +179,13 @@ export const getShopById = async (id) => {
 
 /**
  * Update shop
- * @param {number} id - Shop ID
- * @param {Object} updateData - Updated shop data
- * @returns {Promise<Object>} Updated shop data
+ * @param id - Shop ID
+ * @param updateData - Updated shop data
+ * @returns Updated shop data
  */
-export const updateShop = async (id, updateData) => {
+export const updateShop = async (id: ShopRef, updateData: ShopUpdate): Promise<ApiEnvelope<Shop>> => {
   try {
-    const response = await apiClient.put(`${SHOP_API_BASE}/${id}`, updateData);
+    const response = await apiClient.put<ApiEnvelope<Shop>>(`${SHOP_API_BASE}/${id}`, updateData);
     return response.data;
   } catch (error) {
     console.error('Error updating shop:', error);
@@ -104,12 +195,12 @@ export const updateShop = async (id, updateData) => {
 
 /**
  * Delete shop
- * @param {number} id - Shop ID
- * @returns {Promise<Object>} Deleted shop data
+ * @param id - Shop ID
+ * @returns Deleted shop data
  */
-export const deleteShop = async (id) => {
+export const deleteShop = async (id: ShopRef): Promise<ApiEnvelope<Shop>> => {
   try {
-    const response = await apiClient.delete(`${SHOP_API_BASE}/${id}`);
+    const response = await apiClient.delete<ApiEnvelope<Shop>>(`${SHOP_API_BASE}/${id}`);
     return response.data;
   } catch (error) {
     console.error('Error deleting shop:', error);
@@ -119,13 +210,13 @@ export const deleteShop = async (id) => {
 
 /**
  * Enable or disable a shop's ability to sell (Admin only)
- * @param {string} shopId - Shop UUID
- * @param {boolean} canSell - Whether the shop can sell
- * @returns {Promise<Object>} Updated shop data
+ * @param shopId - Shop number
+ * @param canSell - Whether the shop can sell
+ * @returns Updated shop data
  */
-export const updateShopSellingPermission = async (shopId, canSell) => {
+export const updateShopSellingPermission = async (shopId: ShopRef, canSell: boolean): Promise<ApiEnvelope<Shop>> => {
   try {
-    const response = await apiClient.put(`${SHOP_API_BASE}/${shopId}/selling-permission`, { can_sell: canSell });
+    const response = await apiClient.put<ApiEnvelope<Shop>>(`${SHOP_API_BASE}/${shopId}/selling-permission`, { can_sell: canSell });
     return response.data;
   } catch (error) {
     console.error('Error updating shop selling permission:', error);
@@ -135,16 +226,16 @@ export const updateShopSellingPermission = async (shopId, canSell) => {
 
 /**
  * Get a shop's products/inventory (Products whose supplier_id equals this shop's id)
- * @param {number|string} shopNumber - Shop number
- * @param {Object} params - Optional query params (page, limit, etc.)
- * @returns {Promise<Object>} Response with inventory data
+ * @param shopNumber - Shop number
+ * @param params - Optional query params (page, limit, etc.)
+ * @returns Response with inventory data (meta.pagination)
  */
-export const getShopInventory = async (shopNumber, params = {}) => {
+export const getShopInventory = async (shopNumber: ShopRef, params: ShopQuery = {}): Promise<ApiEnvelope<Product[]>> => {
   if (!shopNumber) {
     throw new Error('Shop number is required');
   }
   try {
-    const response = await apiClient.get(`${SHOP_API_BASE}/${shopNumber}/inventory`, { params });
+    const response = await apiClient.get<ApiEnvelope<Product[]>>(`${SHOP_API_BASE}/${shopNumber}/inventory`, { params });
     return response.data;
   } catch (error) {
     console.error('Error fetching shop inventory:', error);
@@ -154,16 +245,16 @@ export const getShopInventory = async (shopNumber, params = {}) => {
 
 /**
  * Get orders containing the shop's products
- * @param {number|string} shopNumber - Shop number
- * @param {Object} params - Optional query params (page, limit, status, etc.)
- * @returns {Promise<Object>} Response with orders data
+ * @param shopNumber - Shop number
+ * @param params - Optional query params (page, limit, status, from, to, search)
+ * @returns Response with orders data (meta.pagination)
  */
-export const getShopOrders = async (shopNumber, params = {}) => {
+export const getShopOrders = async (shopNumber: ShopRef, params: ShopQuery = {}): Promise<ApiEnvelope<Order[]>> => {
   if (!shopNumber) {
     throw new Error('Shop number is required');
   }
   try {
-    const response = await apiClient.get(`${SHOP_API_BASE}/${shopNumber}/orders`, { params });
+    const response = await apiClient.get<ApiEnvelope<Order[]>>(`${SHOP_API_BASE}/${shopNumber}/orders`, { params });
     return response.data;
   } catch (error) {
     console.error('Error fetching shop orders:', error);
@@ -173,15 +264,15 @@ export const getShopOrders = async (shopNumber, params = {}) => {
 
 /**
  * Get shop analytics summary (totals, revenue, stock levels)
- * @param {number|string} shopNumber - Shop number
- * @returns {Promise<Object>} Response with analytics data
+ * @param shopNumber - Shop number
+ * @returns Response with analytics data
  */
-export const getShopAnalytics = async (shopNumber) => {
+export const getShopAnalytics = async (shopNumber: ShopRef): Promise<ApiEnvelope<ShopAnalytics>> => {
   if (!shopNumber) {
     throw new Error('Shop number is required');
   }
   try {
-    const response = await apiClient.get(`${SHOP_API_BASE}/${shopNumber}/analytics`);
+    const response = await apiClient.get<ApiEnvelope<ShopAnalytics>>(`${SHOP_API_BASE}/${shopNumber}/analytics`);
     return response.data;
   } catch (error) {
     console.error('Error fetching shop analytics:', error);
@@ -191,16 +282,16 @@ export const getShopAnalytics = async (shopNumber) => {
 
 /**
  * Get a shop's wallet balance and top-up/adjustment transaction history
- * @param {number|string} shopNumber - Shop number
- * @param {Object} params - Optional query params (page, limit, etc.)
- * @returns {Promise<Object>} Response with wallet data
+ * @param shopNumber - Shop number
+ * @param params - Optional query params (page, limit, etc.)
+ * @returns Response with transactions; meta carries pagination and balance
  */
-export const getShopWallet = async (shopNumber, params = {}) => {
+export const getShopWallet = async (shopNumber: ShopRef, params: ShopQuery = {}): Promise<ApiEnvelope<ShopWalletTransaction[]>> => {
   if (!shopNumber) {
     throw new Error('Shop number is required');
   }
   try {
-    const response = await apiClient.get(`${SHOP_API_BASE}/${shopNumber}/wallet`, { params });
+    const response = await apiClient.get<ApiEnvelope<ShopWalletTransaction[]>>(`${SHOP_API_BASE}/${shopNumber}/wallet`, { params });
     return response.data;
   } catch (error) {
     console.error('Error fetching shop wallet:', error);
@@ -210,11 +301,14 @@ export const getShopWallet = async (shopNumber, params = {}) => {
 
 /**
  * Add balance to a shop's wallet (Admin only)
- * @param {number|string} shopNumber - Shop number
- * @param {Object} topupData - { amount, description, payment_method }
- * @returns {Promise<Object>} Response with updated wallet data
+ * @param shopNumber - Shop number
+ * @param topupData - { amount, description, payment_method }
+ * @returns Response with the updated shop and the transaction
  */
-export const topUpShopWallet = async (shopNumber, topupData) => {
+export const topUpShopWallet = async (
+  shopNumber: ShopRef,
+  topupData: ShopWalletTopup
+): Promise<ApiEnvelope<{ shop: Shop; transaction: ShopWalletTransaction }>> => {
   if (!shopNumber) {
     throw new Error('Shop number is required');
   }
@@ -225,7 +319,10 @@ export const topUpShopWallet = async (shopNumber, topupData) => {
     throw new Error('A valid top-up amount is required');
   }
   try {
-    const response = await apiClient.post(`${SHOP_API_BASE}/${shopNumber}/wallet/topup`, topupData);
+    const response = await apiClient.post<ApiEnvelope<{ shop: Shop; transaction: ShopWalletTransaction }>>(
+      `${SHOP_API_BASE}/${shopNumber}/wallet/topup`,
+      topupData
+    );
     return response.data;
   } catch (error) {
     console.error('Error topping up shop wallet:', error);
@@ -233,12 +330,16 @@ export const topUpShopWallet = async (shopNumber, topupData) => {
   }
 };
 
+/** A shop row for the CSV export: callers copy created_at into createdAt. */
+export type ShopExportRow = Pick<Shop, 'id' | 'shopName' | 'description' | 'province' | 'district' | 'ownerName' | 'ownerEmail' | 'ownerPhone'> & {
+  createdAt: string;
+};
+
 /**
  * Export shops data to Excel format
- * @param {Array} shops - Shops data to export
- * @returns {void}
+ * @param shops - Shops data to export
  */
-export const exportShopsToExcel = (shops) => {
+export const exportShopsToExcel = (shops: ShopExportRow[]): void => {
   // This is a placeholder for Excel export functionality
   // You can integrate a library like xlsx or export-to-csv
   const csvContent = [

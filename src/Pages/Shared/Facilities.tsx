@@ -1,15 +1,47 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Building2, Plus, RefreshCw, Pencil, Trash2, LocateFixed, Search, Navigation, Globe } from 'lucide-react';
 import {
   listFacilities, saveFacility, deleteFacility, currentPosition, directionsUrl, FACILITY_TYPES, facilityTypeLabel,
+  type Facility, type FacilityInput, type FacilityType,
 } from '../../services/facilitiesService';
 import { useToast } from '../../components/Ui/Toast';
 import { useConfirm } from '../../components/Ui/ConfirmDialog';
 import OsmImportDialog from '../../components/Facilities/OsmImportDialog';
 import { Page, PageHeader, Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, Spinner, Dialog, Pagination, Table, Td } from '../../components/Ui/kit';
 import { ALL_DISTRICTS } from '../../utils/rwanda';
+import type { Pagination as PageInfo } from '../../services/farmsService';
 
-const emptyForm = () => ({
+/** The form's values: inputs hold strings until submit. */
+interface FacilityValues {
+  name: string;
+  type: FacilityType;
+  description: string;
+  district: string;
+  sector: string;
+  latitude: string | number;
+  longitude: string | number;
+  contact_name: string;
+  contact_phone: string;
+  opening_hours: string;
+  active: boolean;
+}
+
+interface FacilityForm {
+  id?: string;
+  values: FacilityValues;
+}
+
+interface FacilitiesProps {
+  role?: string;
+}
+
+interface FacilityFilterState {
+  type: string;
+  district: string;
+  search: string;
+}
+
+const emptyForm = (): FacilityValues => ({
   name: '', type: 'market', description: '', district: '', sector: '', latitude: '', longitude: '',
   contact_name: '', contact_phone: '', opening_hours: '', active: true,
 });
@@ -19,15 +51,15 @@ const emptyForm = () => ({
  * see the nearest ones on their "Near my farm" page. Admins and agents edit;
  * only admins delete.
  */
-export default function Facilities({ role = 'admin' }) {
+export default function Facilities({ role = 'admin' }: FacilitiesProps) {
   const toast = useToast();
   const confirm = useConfirm();
-  const [items, setItems] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [items, setItems] = useState<Facility[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageInfo>>({ page: 1, totalPages: 1, total: 0 });
   const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState({ type: '', district: '', search: '' });
+  const [filters, setFilters] = useState<FacilityFilterState>({ type: '', district: '', search: '' });
   const [loading, setLoading] = useState(true);
-  const [form, setForm] = useState(null);
+  const [form, setForm] = useState<FacilityForm | null>(null);
   const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
 
@@ -38,7 +70,7 @@ export default function Facilities({ role = 'admin' }) {
       setItems(res.data);
       setPagination(res.pagination);
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setLoading(false);
     }
@@ -48,35 +80,37 @@ export default function Facilities({ role = 'admin' }) {
     load();
   }, [load]);
 
-  const setFilter = (k, val) => {
+  const setFilter = (k: keyof FacilityFilterState, val: string) => {
     setPage(1);
     setFilters((f) => ({ ...f, [k]: val }));
   };
 
-  const openForm = (f) =>
+  const openForm = (f: Facility | null) =>
     setForm(f
       ? { id: f.id, values: { ...emptyForm(), ...Object.fromEntries(Object.entries(f).filter(([k]) => k in emptyForm()).map(([k, val]) => [k, val ?? ''])) } }
       : { values: emptyForm() });
-  const setValue = (k, val) => setForm((f) => ({ ...f, values: { ...f.values, [k]: val } }));
+  const setValue = <K extends keyof FacilityValues>(k: K, val: FacilityValues[K]) =>
+    setForm((f) => (f ? { ...f, values: { ...f.values, [k]: val } } : f));
 
   const fillMyLocation = async () => {
     setLocating(true);
     try {
       const p = await currentPosition();
-      setForm((f) => ({ ...f, values: { ...f.values, latitude: p.lat, longitude: p.lng } }));
+      setForm((f) => (f ? { ...f, values: { ...f.values, latitude: p.lat, longitude: p.lng } } : f));
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setLocating(false);
     }
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!form) return;
     setBusy(true);
     try {
-      const payload = { ...form.values, latitude: Number(form.values.latitude), longitude: Number(form.values.longitude) };
-      ['description', 'sector', 'contact_name', 'contact_phone', 'opening_hours'].forEach((k) => {
+      const payload: FacilityInput = { ...form.values, latitude: Number(form.values.latitude), longitude: Number(form.values.longitude) };
+      (['description', 'sector', 'contact_name', 'contact_phone', 'opening_hours'] as const).forEach((k) => {
         if (payload[k] === '') payload[k] = form.id ? null : undefined;
       });
       await saveFacility(form.id, payload);
@@ -84,20 +118,20 @@ export default function Facilities({ role = 'admin' }) {
       setForm(null);
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const remove = async (f) => {
+  const remove = async (f: Facility) => {
     if (!(await confirm(`Delete "${f.name}"? Farmers will no longer see it.`, { confirmLabel: 'Delete' }))) return;
     try {
       await deleteFacility(f.id);
       toast.success('Facility deleted');
       load();
     } catch (error) {
-      toast.error(error.message);
+      toast.error((error as Error).message);
     }
   };
 
@@ -171,7 +205,7 @@ export default function Facilities({ role = 'admin' }) {
         )}
       </Card>
 
-      {form && (
+      {form && v && (
         <Dialog
           title={form.id ? 'Edit facility' : 'Add a facility'}
           onClose={() => setForm(null)}
@@ -188,7 +222,7 @@ export default function Facilities({ role = 'admin' }) {
               <input className={inputClass} required value={v.name} onChange={(e) => setValue('name', e.target.value)} />
             </Field>
             <Field label="Type" required>
-              <select className={inputClass} value={v.type} onChange={(e) => setValue('type', e.target.value)}>
+              <select className={inputClass} value={v.type} onChange={(e) => setValue('type', e.target.value as FacilityType)}>
                 {FACILITY_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
               </select>
             </Field>

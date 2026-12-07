@@ -1,33 +1,47 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import { Plus, Pencil, Ban, RotateCcw, ListChecks } from 'lucide-react';
 import {
   listDiseaseRegistryPage,
   createDiseaseRegistryEntry,
   updateDiseaseRegistryEntry,
   deleteDiseaseRegistryEntry,
+  type DiseaseRegistryEntry,
 } from '../../../services/diseasesService';
+import type { Pagination as PageMeta } from '../../../services/farmsService';
+import type { ApiError } from '../../../services/apiClient';
 import { useToast } from '../../../components/Ui/Toast';
 import { useConfirm } from '../../../components/Ui/ConfirmDialog';
 import { Card, Badge, Button, Field, inputClass, textareaClass, EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination } from '../../../components/Ui/kit';
 import { clean } from './shared';
 
-const EMPTY = { name: '', description: '', symptoms: '', treatment: '', prevention: '' };
-const truncate = (s, n = 60) => (!s ? '—' : s.length > n ? `${s.slice(0, n)}…` : s);
+interface RegistryForm {
+  name: string;
+  description: string;
+  symptoms: string;
+  treatment: string;
+  prevention: string;
+}
+
+const FORM_KEYS = ['name', 'description', 'symptoms', 'treatment', 'prevention'] as const;
+const TEXT_KEYS = ['description', 'symptoms', 'treatment', 'prevention'] as const;
+
+const EMPTY: RegistryForm = { name: '', description: '', symptoms: '', treatment: '', prevention: '' };
+const truncate = (s: string | null, n = 60) => (!s ? '—' : s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** Disease registry: the catalogue of known diseases (admin CRUD; "delete" deactivates). */
-const RegistryTab = ({ onChanged }) => {
+const RegistryTab = ({ onChanged }: { onChanged?: () => void }) => {
   const toast = useToast();
   const confirm = useConfirm();
-  const [rows, setRows] = useState([]);
-  const [pagination, setPagination] = useState({});
+  const [rows, setRows] = useState<DiseaseRegistryEntry[]>([]);
+  const [pagination, setPagination] = useState<Partial<PageMeta>>({});
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [active, setActive] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [editing, setEditing] = useState(null); // null | 'new' | entry
-  const [form, setForm] = useState(EMPTY);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<'new' | DiseaseRegistryEntry | null>(null);
+  const [form, setForm] = useState<RegistryForm>(EMPTY);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -43,7 +57,7 @@ const RegistryTab = ({ onChanged }) => {
       setRows(res.data);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err.message);
+      setError((err as ApiError).message);
     } finally {
       setLoading(false);
     }
@@ -53,13 +67,14 @@ const RegistryTab = ({ onChanged }) => {
     load();
   }, [load]);
 
-  const open = (entry) => {
-    setForm(entry === 'new' ? EMPTY : Object.fromEntries(Object.keys(EMPTY).map((k) => [k, entry[k] || ''])));
+  const open = (entry: 'new' | DiseaseRegistryEntry) => {
+    setForm(entry === 'new' ? EMPTY : (Object.fromEntries(FORM_KEYS.map((k) => [k, entry[k] || ''])) as unknown as RegistryForm));
     setEditing(entry);
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!editing) return;
     if (!form.name.trim()) return toast.error('Disease name is required');
     setBusy(true);
     try {
@@ -67,7 +82,7 @@ const RegistryTab = ({ onChanged }) => {
         await createDiseaseRegistryEntry(clean(form));
         toast.success('Disease added to registry');
       } else {
-        const payload = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()]));
+        const payload = Object.fromEntries(Object.entries(form).map(([k, v]: [string, string]) => [k, v.trim()])) as unknown as RegistryForm;
         await updateDiseaseRegistryEntry(editing.id, payload);
         toast.success('Disease updated');
       }
@@ -75,13 +90,13 @@ const RegistryTab = ({ onChanged }) => {
       load();
       onChanged?.();
     } catch (err) {
-      toast.error(err.message || 'Failed to save disease');
+      toast.error((err as ApiError).message || 'Failed to save disease');
     } finally {
       setBusy(false);
     }
   };
 
-  const toggleActive = async (entry) => {
+  const toggleActive = async (entry: DiseaseRegistryEntry) => {
     if (entry.is_active) {
       const ok = await confirm(`Deactivate "${entry.name}"? It will no longer be offered when reporting cases. You can reactivate it later.`, { confirmLabel: 'Deactivate' });
       if (!ok) return;
@@ -93,11 +108,11 @@ const RegistryTab = ({ onChanged }) => {
       load();
       onChanged?.();
     } catch (err) {
-      toast.error(err.message || 'Failed to update disease');
+      toast.error((err as ApiError).message || 'Failed to update disease');
     }
   };
 
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k: keyof RegistryForm, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   return (
     <Card
@@ -163,7 +178,7 @@ const RegistryTab = ({ onChanged }) => {
             <Field label="Name" required>
               <input className={inputClass} value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Anthracnose" maxLength={120} />
             </Field>
-            {['description', 'symptoms', 'treatment', 'prevention'].map((k) => (
+            {TEXT_KEYS.map((k) => (
               <Field key={k} label={k.charAt(0).toUpperCase() + k.slice(1)}>
                 <textarea className={textareaClass} value={form[k]} onChange={(e) => set(k, e.target.value)} />
               </Field>

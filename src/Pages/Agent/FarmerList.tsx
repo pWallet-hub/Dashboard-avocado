@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import * as XLSX from 'xlsx';
 import { Link } from 'react-router-dom';
 import MyAreaBanner from '../../components/Agents/MyAreaBanner';
 import { Users, UserPlus, Search, Download, Eye, RefreshCw, UserCheck, ShieldCheck, KeyRound, Copy, IdCard } from 'lucide-react';
-import { createFarmer, listUsersPage } from '../../services/usersService';
-import { listFarmsPage } from '../../services/farmsService';
+import {
+  createFarmer, listUsersPage, type CreatedUser, type FarmerCreate, type FarmerUser, type UserStatus,
+} from '../../services/usersService';
+import { listFarmsPage, type Farm } from '../../services/farmsService';
+import type { FarmerVerificationStatus } from '../../services/farmer-information';
+import type { ApiError } from '../../services/apiClient';
+import type { FarmerLocation, LocationKey } from './agentHelpers';
 import { LocationFields } from './Farms';
 import { useToast } from '../../components/Ui/Toast';
 import {
   Page, PageHeader, Card, StatGrid, StatCard, Badge, Button, Field, inputClass,
-  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination,
+  EmptyState, ErrorState, Spinner, Table, Td, Dialog, Pagination, type Tone,
 } from '../../components/Ui/kit';
 
 const PAGE_SIZE = 15;
@@ -18,20 +23,53 @@ const MARITAL = ['Single', 'Married', 'Divorced', 'Widowed'];
 const EDUCATION = ['None', 'Primary', 'Secondary', 'University'];
 const AVOCADO_TYPES = ['Hass', 'Fuerte', 'Bacon', 'Zutano', 'Mixed'];
 const ASSISTANCE_OPTIONS = ['irrigation', 'fertilizers', 'training', 'equipment', 'seedlings', 'pest_control'];
-const VERIFY_TONE = { verified: 'brand', pending: 'amber', rejected: 'rose' };
+const VERIFY_TONE: Record<FarmerVerificationStatus, Tone> = { verified: 'brand', pending: 'amber', rejected: 'rose' };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+?[\d\s\-()]{10,15}$/;
 
-const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
-const placeOf = (f) => [f?.sector, f?.district].filter(Boolean).join(', ') || f?.province || '—';
-const emptyLocation = { province: '', district: '', sector: '', cell: '', village: '' };
-const emptyFarmer = () => ({
+const cap = (s: string | null | undefined) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
+const placeOf = (f: Partial<Record<LocationKey, string | null>> | null | undefined) => [f?.sector, f?.district].filter(Boolean).join(', ') || f?.province || '—';
+const emptyLocation: FarmerLocation = { province: '', district: '', sector: '', cell: '', village: '' };
+interface FarmerForm {
+  full_name: string;
+  email: string;
+  phone: string;
+  gender: string;
+  age: string;
+  marital_status: string;
+  education_level: string;
+  id_number: string;
+  home: FarmerLocation;
+  farm: FarmerLocation;
+  farmSameAsHome: boolean;
+  farm_size: string;
+  tree_count: string;
+  avocado_type: string;
+  mixed_percentage: string;
+  planted: string;
+  upi_number: string;
+  assistance: string[];
+}
+
+interface Counts {
+  all: number | null;
+  active: number | null;
+  inactive: number | null;
+}
+
+interface FarmsState {
+  loading: boolean;
+  data: Farm[];
+  error?: boolean;
+}
+
+const emptyFarmer = (): FarmerForm => ({
   full_name: '', email: '', phone: '', gender: '', age: '', marital_status: '', education_level: '', id_number: '',
   home: { ...emptyLocation }, farm: { ...emptyLocation }, farmSameAsHome: true,
   farm_size: '', tree_count: '', avocado_type: '', mixed_percentage: '', planted: '', upi_number: '', assistance: [],
 });
 
-const Detail = ({ label, value }) => (
+const Detail = ({ label, value }: { label: ReactNode; value: ReactNode }) => (
   <div>
     <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
     <dd className="mt-0.5 text-sm text-slate-900">{value === null || value === undefined || value === '' ? '—' : value}</dd>
@@ -40,22 +78,22 @@ const Detail = ({ label, value }) => (
 
 export default function FarmerList() {
   const toast = useToast();
-  const [farmers, setFarmers] = useState([]);
+  const [farmers, setFarmers] = useState<FarmerUser[]>([]);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
-  const [counts, setCounts] = useState({ all: null, active: null, inactive: null });
+  const [counts, setCounts] = useState<Counts>({ all: null, active: null, inactive: null });
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState<UserStatus | ''>('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const [viewing, setViewing] = useState(null);
-  const [viewFarms, setViewFarms] = useState({ loading: false, data: [] });
-  const [form, setForm] = useState(null);
+  const [viewing, setViewing] = useState<FarmerUser | null>(null);
+  const [viewFarms, setViewFarms] = useState<FarmsState>({ loading: false, data: [] });
+  const [form, setForm] = useState<FarmerForm | null>(null);
   const [saving, setSaving] = useState(false);
-  const [created, setCreated] = useState(null);
+  const [created, setCreated] = useState<CreatedUser | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 350);
@@ -67,10 +105,11 @@ export default function FarmerList() {
     setError(null);
     try {
       const res = await listUsersPage('farmers', { page, limit: PAGE_SIZE, search: debounced || undefined, status: status || undefined });
-      setFarmers(res.data);
+      setFarmers(res.data as FarmerUser[]); // /users/farmers flattens the farmer profile onto each user
       setPagination({ page: res.pagination.page || page, totalPages: res.pagination.totalPages || 1, total: res.pagination.total ?? res.data.length });
     } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Failed to load farmers');
+      const apiErr = err as ApiError;
+      setError(apiErr.response?.data?.message || apiErr.message || 'Failed to load farmers');
     } finally {
       setLoading(false);
     }
@@ -79,7 +118,7 @@ export default function FarmerList() {
   const loadCounts = useCallback(async () => {
     try {
       const [all, active, inactive] = await Promise.all(
-        [undefined, 'active', 'inactive'].map((s) => listUsersPage('farmers', { limit: 1, status: s }))
+        ([undefined, 'active', 'inactive'] as const).map((s) => listUsersPage('farmers', { limit: 1, status: s }))
       );
       setCounts({ all: all.pagination.total ?? 0, active: active.pagination.total ?? 0, inactive: inactive.pagination.total ?? 0 });
     } catch {
@@ -91,7 +130,7 @@ export default function FarmerList() {
   useEffect(() => { loadCounts(); }, [loadCounts]);
   useEffect(() => { setPage(1); }, [debounced, status]);
 
-  const openView = async (farmer) => {
+  const openView = async (farmer: FarmerUser) => {
     setViewing(farmer);
     setViewFarms({ loading: true, data: [] });
     try {
@@ -106,12 +145,12 @@ export default function FarmerList() {
   const exportExcel = async () => {
     setExporting(true);
     try {
-      const rows = [];
+      const rows: FarmerUser[] = [];
       let p = 1;
       let totalPages = 1;
       do {
         const res = await listUsersPage('farmers', { page: p, limit: 100, search: debounced || undefined, status: status || undefined });
-        rows.push(...res.data);
+        rows.push(...(res.data as FarmerUser[]));
         totalPages = res.pagination.totalPages || 1;
         p += 1;
       } while (p <= totalPages && p <= 50);
@@ -144,19 +183,21 @@ export default function FarmerList() {
       XLSX.writeFile(wb, `farmers_${new Date().toISOString().slice(0, 10)}.xlsx`);
       toast.success(`Exported ${rows.length} farmer${rows.length === 1 ? '' : 's'}`);
     } catch (err) {
-      toast.error(err.response?.data?.message || err.message || 'Export failed');
+      const apiErr = err as ApiError;
+      toast.error(apiErr.response?.data?.message || apiErr.message || 'Export failed');
     } finally {
       setExporting(false);
     }
   };
 
-  const setF = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const toggleAssist = (opt) =>
-    setForm((f) => ({ ...f, assistance: f.assistance.includes(opt) ? f.assistance.filter((a) => a !== opt) : [...f.assistance, opt] }));
+  const setF = <K extends keyof FarmerForm>(k: K, v: FarmerForm[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
+  const toggleAssist = (opt: string) =>
+    setForm((f) => f && ({ ...f, assistance: f.assistance.includes(opt) ? f.assistance.filter((a) => a !== opt) : [...f.assistance, opt] }));
 
-  const submitFarmer = async (e) => {
+  const submitFarmer = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = form;
+    if (!f) return;
     if (!f.full_name.trim() || f.full_name.trim().length < 2) return toast.error('Full name is required');
     if (!EMAIL_RE.test(f.email.trim())) return toast.error('Enter a valid email address');
     if (!f.gender) return toast.error('Select a gender');
@@ -165,7 +206,7 @@ export default function FarmerList() {
     if (f.mixed_percentage && (Number(f.mixed_percentage) < 0 || Number(f.mixed_percentage) > 100)) return toast.error('Mixed percentage must be 0–100');
 
     const farm = f.farmSameAsHome ? f.home : f.farm;
-    const payload = {
+    const payload: Record<string, unknown> = {
       full_name: f.full_name.trim(),
       email: f.email.trim(),
       phone: f.phone.trim() || undefined,
@@ -188,7 +229,8 @@ export default function FarmerList() {
 
     setSaving(true);
     try {
-      const result = await createFarmer(payload);
+      // Built from the validated form; it also carries id_number, which FarmerCreate leaves out.
+      const result = await createFarmer(payload as FarmerCreate);
       setForm(null);
       setCreated(result);
       toast.success(`${result?.full_name || 'Farmer'} registered`);
@@ -196,15 +238,17 @@ export default function FarmerList() {
       load();
       loadCounts();
     } catch (err) {
-      const data = err.response?.data;
-      const detail = Array.isArray(data?.errors) && data.errors.length ? data.errors.map((x) => x.msg).join('; ') : null;
-      toast.error(detail || data?.message || err.message || 'Failed to register farmer');
+      const apiErr = err as ApiError;
+      const data = apiErr.response?.data;
+      // express-validator errors: [{ msg, path, ... }]
+      const detail = Array.isArray(data?.errors) && data.errors.length ? (data.errors as { msg?: string }[]).map((x) => x.msg).join('; ') : null;
+      toast.error(detail || data?.message || apiErr.message || 'Failed to register farmer');
     } finally {
       setSaving(false);
     }
   };
 
-  const copy = async (text) => {
+  const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       toast.success('Copied');
@@ -213,7 +257,7 @@ export default function FarmerList() {
     }
   };
 
-  const fmt = (n) => (n === null || n === undefined ? '—' : Number(n).toLocaleString());
+  const fmt = (n: number | null | undefined) => (n === null || n === undefined ? '—' : Number(n).toLocaleString());
 
   return (
     <Page>
@@ -250,7 +294,7 @@ export default function FarmerList() {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <select className={inputClass + ' sm:w-48'} aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <select className={inputClass + ' sm:w-48'} aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value as UserStatus | '')}>
             <option value="">All statuses</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
@@ -284,7 +328,7 @@ export default function FarmerList() {
                     <span className="text-slate-400"> · </span>
                     {f.tree_count != null ? `${f.tree_count} trees` : '—'}
                   </Td>
-                  <Td><Badge tone={VERIFY_TONE[f.verification_status] || 'slate'}>{cap(f.verification_status || 'unknown')}</Badge></Td>
+                  <Td><Badge tone={(f.verification_status && VERIFY_TONE[f.verification_status]) || 'slate'}>{cap(f.verification_status || 'unknown')}</Badge></Td>
                   <Td><Badge tone={f.status === 'active' ? 'brand' : 'slate'}>{cap(f.status)}</Badge></Td>
                   <Td className="text-right">
                     <div className="flex justify-end gap-1">
@@ -336,7 +380,7 @@ export default function FarmerList() {
                 <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
                   {viewFarms.data.map((farm) => (
                     <li key={farm.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
-                      <span className="font-medium text-slate-900">{farm.farmName || farm.farm_name || 'Unnamed farm'}</span>
+                      <span className="font-medium text-slate-900">{farm.farmName || (farm as { farm_name?: string }).farm_name || 'Unnamed farm'}</span>
                       <span className="text-slate-500">
                         {farm.farm_size ?? '—'} ha · {farm.tree_count ?? 0} trees · <Badge>{cap(farm.status)}</Badge>
                       </span>
