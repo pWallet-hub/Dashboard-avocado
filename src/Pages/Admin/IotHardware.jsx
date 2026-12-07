@@ -12,6 +12,11 @@ import {
 } from '../../components/Ui/kit';
 import { FreshnessBadge } from '../Shared/FarmSensors';
 
+/** inputClass is full width; swap in a fixed width for inline filters. */
+// Literal class names so Tailwind generates them.
+const WIDTHS = { 'w-48': 'w-full sm:w-48', 'w-56': 'w-full sm:w-56', 'w-64': 'w-full sm:w-64', 'w-auto': 'w-auto' };
+const sized = (w) => inputClass.replace('w-full', WIDTHS[w]);
+
 const STATUS_TONE = { pending: 'amber', active: 'brand', revoked: 'slate', commissioning: 'blue' };
 const STATUS_LABEL = { pending: 'Needs key', active: 'Active', revoked: 'Revoked', commissioning: 'Being installed' };
 
@@ -32,8 +37,8 @@ function FarmSelect({ value, onChange, allowAll }) {
   }, [search]);
   return (
     <div className="flex flex-wrap gap-2">
-      <input className={inputClass + ' w-48'} placeholder="Search farms…" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <select className={inputClass + ' w-64'} value={value || ''} onChange={(e) => onChange(e.target.value)} aria-label="Farm">
+      <input className={sized('w-48')} placeholder="Search farms…" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <select className={sized('w-64')} value={value || ''} onChange={(e) => onChange(e.target.value)} aria-label="Farm">
         {allowAll ? <option value="">All farms</option> : <option value="">Choose a farm…</option>}
         {value && !farms.some((f) => f.id === value) && <option value={value}>Selected farm</option>}
         {farms.map((f) => <option key={f.id} value={f.id}>{f.farmName}{f.farmerName ? ` — ${f.farmerName}` : ''}</option>)}
@@ -281,11 +286,12 @@ export default function IotHardware() {
         subtitle="Gateways and sensor stations installed on farms. Register hardware here; readings arrive through the data engine."
         actions={
           <>
-            <FarmSelect value={farmId} onChange={setFarm} allowAll />
             <Button variant="secondary" icon={RefreshCw} onClick={load}>Refresh</Button>
             {farmId && <Link to={`/dashboard/admin/sensors?farm=${farmId}`}><Button variant="secondary" icon={Radio}>View sensors</Button></Link>}
           </>
         } />
+
+      <FarmSelect value={farmId} onChange={setFarm} allowAll />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs value={tab} onChange={setTab} tabs={[

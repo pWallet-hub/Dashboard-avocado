@@ -9,10 +9,15 @@ import {
   getFarmOverview, FRESHNESS, freshnessOf, ago, formatMetric, metricLabel, metricOrder, METRICS,
 } from '../../services/iotService';
 import {
-  Page, PageHeader, Card, Badge, Button, StatGrid, StatCard, EmptyState, Spinner, ErrorState, Dialog, inputClass,
+  Page, PageHeader, Card, Badge, Button, StatCard, EmptyState, Spinner, ErrorState, Dialog, inputClass,
 } from '../../components/Ui/kit';
 import DeviceHistory from './iot/DeviceHistory';
 import { formatDate } from '../Farmer/farmerShared';
+
+/** inputClass is full width; swap in a fixed width for inline filters. */
+// Literal class names so Tailwind generates them.
+const WIDTHS = { 'w-48': 'w-full sm:w-48', 'w-56': 'w-full sm:w-56', 'w-64': 'w-full sm:w-64', 'w-auto': 'w-auto' };
+const sized = (w) => inputClass.replace('w-full', WIDTHS[w]);
 
 const REFRESH_MS = 60_000;
 
@@ -161,9 +166,9 @@ function FarmPicker({ role, farmId, onChange }) {
   return (
     <div className="flex flex-wrap gap-2">
       {role !== 'farmer' && (
-        <input className={inputClass + ' w-56'} placeholder="Search farms…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className={sized('w-56')} placeholder="Search farms…" value={search} onChange={(e) => setSearch(e.target.value)} />
       )}
-      <select className={inputClass + ' w-64'} value={farmId || ''} onChange={(e) => onChange(e.target.value)} aria-label="Farm">
+      <select className={sized('w-64')} value={farmId || ''} onChange={(e) => onChange(e.target.value)} aria-label="Farm">
         {!farms.some((f) => f.id === farmId) && farmId && <option value={farmId}>Selected farm</option>}
         {farms.map((f) => (
           <option key={f.id} value={f.id}>{f.farmName || f.farm_name}{role !== 'farmer' && f.farmerName ? ` — ${f.farmerName}` : ''}</option>
@@ -241,13 +246,13 @@ export default function FarmSensors({ role = 'farmer' }) {
         </Card>
       ) : data ? (
         <>
-          <StatGrid>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <StatCard label="Sensors" value={data.summary.devices} icon={Activity} tone="slate" hint={data.summary.no_data ? `${data.summary.no_data} not reporting yet` : undefined} />
             <StatCard label="Live" value={data.summary.fresh} icon={CheckCircle2} tone="brand" hint="Reporting on schedule" />
             <StatCard label="Need attention" value={attention} icon={AlertTriangle} tone={attention ? 'amber' : 'slate'}
               hint={attention ? `${data.summary.offline} offline · ${data.summary.stale + data.summary.delayed} late` : 'All reporting'} />
             <StatCard label="Low battery" value={data.summary.low_battery} icon={BatteryLow} tone={data.summary.low_battery ? 'rose' : 'slate'} />
-          </StatGrid>
+          </div>
 
           {devices.length > 0 && (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

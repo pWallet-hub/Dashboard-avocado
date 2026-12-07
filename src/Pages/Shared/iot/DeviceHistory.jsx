@@ -5,6 +5,11 @@ import { getReadings, METRICS, metricLabel, formatMetric, metricOrder } from '..
 import { toRows } from './chartRows';
 import { Button, Spinner, ErrorState, EmptyState, Tabs, Table, Td, inputClass } from '../../../components/Ui/kit';
 
+/** inputClass is full width; swap in a fixed width for inline filters. */
+// Literal class names so Tailwind generates them.
+const WIDTHS = { 'w-48': 'w-full sm:w-48', 'w-56': 'w-full sm:w-56', 'w-64': 'w-full sm:w-64', 'w-auto': 'w-auto' };
+const sized = (w) => inputClass.replace('w-full', WIDTHS[w]);
+
 const TZ = 'Africa/Kigali';
 const RANGES = [
   { id: '24h', label: '24 hours', ms: 24 * 3600e3, bucket: 'raw', bucketMs: null },
@@ -90,12 +95,12 @@ export default function DeviceHistory({ device }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <select className={inputClass + ' w-auto'} value={metric} onChange={(e) => setMetric(e.target.value)} aria-label="Measurement">
+        <select className={sized('w-auto')} value={metric} onChange={(e) => setMetric(e.target.value)} aria-label="Measurement">
           {metrics.map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}
         </select>
         <Tabs tabs={RANGES.map(({ id, label }) => ({ id, label }))} value={rangeId} onChange={setRangeId} />
         {probes.length > 1 && (
-          <select className={inputClass + ' w-auto'} value={activeProbe} onChange={(e) => setProbe(e.target.value)} aria-label="Probe">
+          <select className={sized('w-auto')} value={activeProbe} onChange={(e) => setProbe(e.target.value)} aria-label="Probe">
             {probes.map((p) => <option key={p} value={p}>Probe {p || 'main'}</option>)}
           </select>
         )}
