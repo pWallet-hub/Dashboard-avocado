@@ -42,6 +42,7 @@ import {
   MapPinOff,
   Radio,
   Cpu,
+  BellRing,
 } from 'lucide-react';
 import type { IconType } from '../Ui/kit';
 
@@ -124,6 +125,7 @@ export const NAV_SECTIONS: Record<NavRole, NavSection[]> = {
       links: [
         { to: '/dashboard/admin/sensors', icon: Radio, text: 'Farm Sensors' },
         { to: '/dashboard/admin/iot-hardware', icon: Cpu, text: 'IoT Hardware' },
+        { to: '/dashboard/admin/alert-rules', icon: BellRing, text: 'Alert Rules' },
       ],
     },
     {
@@ -173,6 +175,7 @@ export const NAV_SECTIONS: Record<NavRole, NavSection[]> = {
         { to: '/dashboard/agent/farms', icon: Trees, text: 'Farms' },
         { to: '/dashboard/agent/farm-map', icon: MapPinned, text: 'Farm Map' },
         { to: '/dashboard/agent/sensors', icon: Radio, text: 'Farm Sensors' },
+        { to: '/dashboard/agent/alert-rules', icon: BellRing, text: 'Alert Rules' },
         { to: '/dashboard/agent/land-issues', icon: MapPinOff, text: 'Land Data Issues' },
         { to: '/dashboard/agent/Visits', icon: CalendarClock, text: 'Farm Visits' },
         { to: '/dashboard/agent/HarvestingPlan', icon: Calendar, text: 'Schedule Harvesting Plan' },

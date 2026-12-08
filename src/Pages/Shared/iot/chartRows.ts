@@ -1,4 +1,5 @@
-import type { SeriesPoint } from '../../../services/iotService';
+import type { CalibrationStatus, SeriesPoint } from '../../../services/iotService';
+import { isUncalibrated } from './iotLogic';
 
 /** One chart row. avg/range are null on a gap row so the line breaks there. */
 export interface ChartRow {
@@ -8,6 +9,13 @@ export interface ChartRow {
   range: [number, number] | null;
   count?: number;
   flags?: string[];
+  /** Raw sensor value (raw readings only). */
+  raw?: number | null;
+  calibration?: CalibrationStatus;
+  /** Readings in this row that are not calibrated (pending, missing or expired). */
+  uncalibrated: number;
+  /** avg, only on rows with uncalibrated readings: drawn as a marker. */
+  uncalMark: number | null;
   gap?: true;
 }
 
@@ -30,10 +38,16 @@ export function toRows(points: SeriesPoint[], { raw, bucketMs, intervalMs }: Row
   let prev: number | null = null;
   for (const p of points) {
     const t = new Date(p.t).getTime();
-    if (prev !== null && expected && t - prev > expected * 2.5) rows.push({ t: prev + expected, avg: null, range: null, gap: true });
+    if (prev !== null && expected && t - prev > expected * 2.5) rows.push({ t: prev + expected, avg: null, range: null, uncalibrated: 0, uncalMark: null, gap: true });
+    const avg = Number(raw ? p.value : p.avg);
+    const uncalibrated = p.uncalibrated_count ?? (isUncalibrated(p.calibration_status) ? 1 : 0);
+    const base = { t, avg, uncalibrated, uncalMark: uncalibrated > 0 ? avg : null };
     rows.push(raw
-      ? { t, avg: Number(p.value), range: null, flags: p.quality_flags || [] }
-      : { t, avg: Number(p.avg), range: [Number(p.min), Number(p.max)], count: p.count });
+      ? {
+        ...base, range: null, flags: p.quality_flags || [],
+        raw: p.raw_value === undefined || p.raw_value === null ? null : Number(p.raw_value), calibration: p.calibration_status,
+      }
+      : { ...base, range: [Number(p.min), Number(p.max)], count: p.count });
     prev = t;
   }
   return rows;

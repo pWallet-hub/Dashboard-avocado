@@ -61,6 +61,7 @@ import Opportunities from './Pages/Shared/Opportunities';
 import Facilities from './Pages/Shared/Facilities';
 import FarmSensors from './Pages/Shared/FarmSensors';
 import IotHardware from './Pages/Admin/IotHardware';
+import AlertRules from './Pages/Shared/AlertRules';
 import Nearby from './Pages/Farmer/Nearby';
 import MembershipCardPage from './Pages/Shared/MembershipCardPage';
 import AllUsers from './Pages/Admin/AllUsers';
@@ -140,6 +141,7 @@ function App() {
                 <Route path="admin/facilities" element={<RoleBasedRoute allowedRoles={['admin']}><Facilities role="admin"/></RoleBasedRoute>} />
                 <Route path="admin/sensors" element={<RoleBasedRoute allowedRoles={['admin']}><FarmSensors role="admin"/></RoleBasedRoute>} />
                 <Route path="admin/iot-hardware" element={<RoleBasedRoute allowedRoles={['admin']}><IotHardware/></RoleBasedRoute>} />
+                <Route path="admin/alert-rules" element={<RoleBasedRoute allowedRoles={['admin']}><AlertRules role="admin"/></RoleBasedRoute>} />
                 <Route path="admin/member-card/:userId" element={<RoleBasedRoute allowedRoles={['admin']}><MembershipCardPage role="admin"/></RoleBasedRoute>} />
                 
                 {/* Agent Routes */}
@@ -166,6 +168,7 @@ function App() {
                 <Route path="agent/opportunities" element={<RoleBasedRoute allowedRoles={['agent']}><Opportunities role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/facilities" element={<RoleBasedRoute allowedRoles={['agent']}><Facilities role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/sensors" element={<RoleBasedRoute allowedRoles={['agent']}><FarmSensors role="agent"/></RoleBasedRoute>}/>
+                <Route path="agent/alert-rules" element={<RoleBasedRoute allowedRoles={['agent']}><AlertRules role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/id-card" element={<RoleBasedRoute allowedRoles={['agent']}><MembershipCardPage role="agent-self"/></RoleBasedRoute>}/>
                 <Route path="agent/member-card/:userId" element={<RoleBasedRoute allowedRoles={['agent']}><MembershipCardPage role="agent"/></RoleBasedRoute>}/>
                 

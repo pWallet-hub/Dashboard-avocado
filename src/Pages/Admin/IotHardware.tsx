@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type ChangeEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Cpu, Router, Plus, RefreshCw, KeyRound, Ban, CheckCircle2, Pencil, Radio } from 'lucide-react';
-import { listFarms } from '../../services/farmsService';
+import { Cpu, Router, Plus, RefreshCw, KeyRound, Ban, CheckCircle2, Pencil, Radio, SlidersHorizontal, Replace, Wrench, BellRing } from 'lucide-react';
 import {
   listGateways, listDevices, createGateway, updateGateway, revokeGateway, createDevice, updateDevice, activateDevice, revokeDevice,
   freshnessOf, ago, DEVICE_TYPES,
@@ -15,50 +14,17 @@ import {
   type Tone,
 } from '../../components/Ui/kit';
 import { FreshnessBadge } from '../Shared/FarmSensors';
-
-/** inputClass is full width; swap in a fixed width for inline filters. */
-// Literal class names so Tailwind generates them.
-const WIDTHS = { 'w-48': 'w-full sm:w-48', 'w-64': 'w-full sm:w-64' };
-const sized = (w: keyof typeof WIDTHS) => inputClass.replace('w-full', WIDTHS[w]);
+import FarmSelect from '../Shared/iot/FarmSelect';
+import { deviceCalibrationSummary, formatPacketLoss, packetLossTone } from '../Shared/iot/iotLogic';
+import { CalibrationDialog, ReplaceDialog, WaiverDialog } from './iot/DeviceDialogs';
+import MaintenanceLog from './iot/MaintenanceLog';
 
 const STATUS_TONE: Record<GatewayStatus | DeviceStatus, Tone> = { pending: 'amber', active: 'brand', revoked: 'slate', commissioning: 'blue' };
 const STATUS_LABEL: Record<GatewayStatus | DeviceStatus, string> = { pending: 'Needs key', active: 'Active', revoked: 'Revoked', commissioning: 'Being installed' };
 
 const fieldError = (err: ApiError | null, field: string) => err?.fields?.find((f) => f.field === field)?.message;
 
-/** Farm dropdown with server-side search. */
-interface FarmOption {
-  id: string;
-  farmName: string;
-  farmerName?: string;
-  archived_at?: string | null;
-}
-
 type InputEvent = ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>;
-
-function FarmSelect({ value, onChange, allowAll }: { value: string; onChange: (id: string) => void; allowAll?: boolean }) {
-  const [search, setSearch] = useState('');
-  const [farms, setFarms] = useState<FarmOption[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    const t = setTimeout(() => {
-      listFarms({ limit: 50, search: search || undefined })
-        .then((r: { data: FarmOption[] }) => { if (!cancelled) setFarms(r.data.filter((f) => !f.archived_at)); })
-        .catch(() => { if (!cancelled) setFarms([]); });
-    }, 300);
-    return () => { cancelled = true; clearTimeout(t); };
-  }, [search]);
-  return (
-    <div className="flex flex-wrap gap-2">
-      <input className={sized('w-48')} placeholder="Search farms…" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <select className={sized('w-64')} value={value || ''} onChange={(e) => onChange(e.target.value)} aria-label="Farm">
-        {allowAll ? <option value="">All farms</option> : <option value="">Choose a farm…</option>}
-        {value && !farms.some((f) => f.id === value) && <option value={value}>Selected farm</option>}
-        {farms.map((f) => <option key={f.id} value={f.id}>{f.farmName}{f.farmerName ? ` — ${f.farmerName}` : ''}</option>)}
-      </select>
-    </div>
-  );
-}
 
 interface GatewayDialogProps {
   gateway?: Gateway;
@@ -279,7 +245,10 @@ function RevokeDialog({ item, kind, onClose, onDone }: RevokeDialogProps) {
 type DialogState =
   | { type: 'gateway'; item?: Gateway }
   | { type: 'device'; item?: Device }
-  | { type: 'revoke'; kind: RevokeKind; item: Gateway | Device };
+  | { type: 'revoke'; kind: RevokeKind; item: Gateway | Device }
+  | { type: 'calibration'; item: Device }
+  | { type: 'replace'; item: Device }
+  | { type: 'waiver'; item: Device; message: string };
 
 interface LoadState {
   loading: boolean;
@@ -292,7 +261,7 @@ export default function IotHardware() {
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const farmId = params.get('farm') || '';
-  const [tab, setTab] = useState<'devices' | 'gateways'>('devices');
+  const [tab, setTab] = useState<'devices' | 'gateways' | 'maintenance'>('devices');
   const [state, setState] = useState<LoadState>({ loading: true, error: null, gateways: [], devices: [] });
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -319,7 +288,10 @@ export default function IotHardware() {
       toast.success(`${d.name} accepted; it now raises offline and battery alerts`);
       load();
     } catch (e) {
-      toast.error((e as Error).message);
+      const err = e as ApiError;
+      // No calibration recorded: offer a waiver (or calibrating first) instead of a dead end.
+      if (err.status === 409 && /calibrat/i.test(err.message)) setDialog({ type: 'waiver', item: d, message: err.message });
+      else toast.error(err.message);
     } finally {
       setBusy(null);
     }
@@ -337,6 +309,7 @@ export default function IotHardware() {
           <>
             <Button variant="secondary" icon={RefreshCw} onClick={load}>Refresh</Button>
             {farmId && <Link to={`/dashboard/admin/sensors?farm=${farmId}`}><Button variant="secondary" icon={Radio}>View sensors</Button></Link>}
+            <Link to="/dashboard/admin/alert-rules"><Button variant="secondary" icon={BellRing}>Alert rules</Button></Link>
           </>
         } />
 
@@ -346,14 +319,18 @@ export default function IotHardware() {
         <Tabs value={tab} onChange={setTab} tabs={[
           { id: 'devices', label: 'Devices', icon: Cpu, count: devices.length },
           { id: 'gateways', label: 'Gateways', icon: Router, count: gateways.length },
+          { id: 'maintenance', label: 'Maintenance log', icon: Wrench },
         ]} />
-        {tab === 'gateways'
+        {tab === 'maintenance' ? null : tab === 'gateways'
           ? <Button icon={Plus} onClick={() => setDialog({ type: 'gateway' })}>Register gateway</Button>
           : <Button icon={Plus} onClick={() => setDialog({ type: 'device' })} disabled={!usableGateways.length}
               title={usableGateways.length ? undefined : 'Register a gateway first'}>Register device</Button>}
       </div>
 
-      <Card padded={false}>
+      {tab === 'maintenance' ? (
+        state.error ? <Card><ErrorState message={state.error.message} onRetry={load} /></Card>
+          : <MaintenanceLog farmId={farmId} devices={devices} gateways={gateways} />
+      ) : <Card padded={false}>
         {state.loading ? <Spinner /> : state.error ? <ErrorState message={state.error.message} onRetry={load} /> : tab === 'gateways' ? (
           gateways.length ? (
             <Table head={['Gateway', 'Farm', 'Status', 'Key', 'Last upload', '']}>
@@ -379,16 +356,32 @@ export default function IotHardware() {
             </Table>
           ) : <EmptyState icon={Router} title="No gateways" description="Register the farm's gateway first, then its sensor stations." />
         ) : devices.length ? (
-          <Table head={['Device', 'Gateway', 'Status', 'Data', 'Last reading', '']}>
-            {devices.map((d) => (
+          <Table head={['Device', 'Gateway', 'Status', 'Data', 'Calibration', 'Packet loss 24 h', 'Last reading', '']}>
+            {devices.map((d) => {
+              const cal = deviceCalibrationSummary(d);
+              const replaced = d.replaces_device_id ? devices.find((x) => x.id === d.replaces_device_id) : undefined;
+              return (
               <tr key={d.id}>
                 <Td>
                   <p className="font-medium text-slate-900">{d.name}</p>
                   <p className="text-xs text-slate-500">{d.serial}{d.mesh_node_id ? ` · ${d.mesh_node_id}` : ''}{d.zone_label ? ` · ${d.zone_label}` : ''}</p>
+                  {d.replaces_device_id && <p className="text-xs text-slate-500">Replaces {replaced ? replaced.serial : 'an earlier device'}</p>}
                 </Td>
                 <Td>{d.gateway_name}</Td>
                 <Td><Badge tone={STATUS_TONE[d.status]}>{STATUS_LABEL[d.status]}</Badge></Td>
                 <Td>{d.status === 'revoked' ? '—' : <FreshnessBadge freshness={freshnessOf(d)} />}</Td>
+                <Td>
+                  <button type="button" title={`${cal.help}. Open calibration history`} onClick={() => setDialog({ type: 'calibration', item: d })}>
+                    <Badge tone={cal.tone}>{cal.label}</Badge>
+                  </button>
+                </Td>
+                <Td>
+                  {d.status === 'revoked' || d.packet_loss_pct === null || d.packet_loss_pct === undefined
+                    ? <span className="text-slate-400" title="Unknown">—</span>
+                    : <span title={d.state?.seq_expected_24h ? `${d.state.seq_received_24h ?? '—'} of ${d.state.seq_expected_24h} expected packets received` : undefined}>
+                        <Badge tone={packetLossTone(d.packet_loss_pct)}>{formatPacketLoss(d.packet_loss_pct)}</Badge>
+                      </span>}
+                </Td>
                 <Td>{d.state?.last_observed_at ? ago(d.state.last_observed_at) : 'never'}</Td>
                 <Td className="text-right">
                   {d.status !== 'revoked' && (
@@ -399,20 +392,29 @@ export default function IotHardware() {
                           Accept installation
                         </Button>
                       )}
+                      <Button size="sm" variant="ghost" icon={SlidersHorizontal} onClick={() => setDialog({ type: 'calibration', item: d })}>Calibrate</Button>
                       <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setDialog({ type: 'device', item: d })}>Edit</Button>
+                      <Button size="sm" variant="ghost" icon={Replace} onClick={() => setDialog({ type: 'replace', item: d })}>Replace</Button>
                       <Button size="sm" variant="ghost" icon={Ban} onClick={() => setDialog({ type: 'revoke', kind: 'device', item: d })}>Revoke</Button>
                     </div>
                   )}
                 </Td>
               </tr>
-            ))}
+              );
+            })}
           </Table>
         ) : <EmptyState icon={Cpu} title="No devices" description={usableGateways.length ? 'Register the sensor stations behind this farm\'s gateway.' : 'Register a gateway first.'} />}
-      </Card>
+      </Card>}
 
       {dialog?.type === 'gateway' && <GatewayDialog gateway={dialog.item} farmId={farmId} onClose={() => setDialog(null)} onSaved={closeAndReload} />}
       {dialog?.type === 'device' && <DeviceDialog device={dialog.item} gateways={gateways} onClose={() => setDialog(null)} onSaved={closeAndReload} />}
       {dialog?.type === 'revoke' && <RevokeDialog item={dialog.item} kind={dialog.kind} onClose={() => setDialog(null)} onDone={closeAndReload} />}
+      {dialog?.type === 'calibration' && <CalibrationDialog device={dialog.item} canEdit onClose={() => setDialog(null)} onSaved={load} />}
+      {dialog?.type === 'replace' && <ReplaceDialog device={dialog.item} onClose={() => setDialog(null)} onDone={closeAndReload} />}
+      {dialog?.type === 'waiver' && (
+        <WaiverDialog device={dialog.item} message={dialog.message} onClose={() => setDialog(null)} onDone={closeAndReload}
+          onCalibrate={() => setDialog({ type: 'calibration', item: dialog.item })} />
+      )}
     </Page>
   );
 }

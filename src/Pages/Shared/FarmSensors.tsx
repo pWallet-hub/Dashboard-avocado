@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Radio, RefreshCw, Activity, AlertTriangle, BatteryLow, Battery, Signal, Router, Wifi, WifiOff, Clock, CircleDashed,
-  CheckCircle2, MapPin, Cpu,
+  CheckCircle2, MapPin, Cpu, BellRing, RadioTower,
 } from 'lucide-react';
 import { listMyFarms, listFarms } from '../../services/farmsService';
 import {
   getFarmOverview, FRESHNESS, freshnessOf, ago, formatMetric, metricLabel, metricOrder, METRICS,
-  type Device, type FarmOverview, type Freshness, type Gateway, type GatewayConnection,
+  type Device, type FarmOverview, type Freshness, type Gateway, type GatewayConnection, type LatestReading,
 } from '../../services/iotService';
 import type { ApiError } from '../../services/apiClient';
 import {
@@ -15,6 +15,8 @@ import {
   type IconType, type Tone,
 } from '../../components/Ui/kit';
 import DeviceHistory from './iot/DeviceHistory';
+import AlertsPanel from './iot/AlertsPanel';
+import { calibrationMarker, rawValueNote, deviceCalibrationSummary, formatPacketLoss, packetLossTone, canSeeRules } from './iot/iotLogic';
 import { formatDate } from '../Farmer/farmerShared';
 
 /** inputClass is full width; swap in a fixed width for inline filters. */
@@ -80,6 +82,30 @@ function GatewayRow({ g }: { g: Gateway }) {
   );
 }
 
+/** Shown value plus its calibration marker; the raw sensor value as secondary text when calibrated. */
+function ReadingValue({ r, size = 'lg' }: { r: LatestReading; size?: 'lg' | 'sm' }) {
+  const marker = calibrationMarker(r.calibration_status);
+  const rawNote = rawValueNote(r.metric, r.value, r.raw_value, r.calibration_status);
+  const title = marker ? marker.help : rawNote ? `Calibrated value; ${rawNote}` : undefined;
+  return (
+    <dd title={title}>
+      <span className={size === 'lg' ? 'text-lg font-semibold text-slate-900' : 'font-medium text-slate-900'}>{formatMetric(r.metric, r.value)}</span>
+      {marker && <Badge tone={marker.tone} className="ml-1 align-middle">{marker.label}</Badge>}
+      {rawNote && <span className="block text-xs text-slate-400">{rawNote}</span>}
+    </dd>
+  );
+}
+
+function PacketLoss({ pct }: { pct: number | null | undefined }) {
+  const unknown = pct === null || pct === undefined;
+  return (
+    <span className={`inline-flex items-center gap-1 ${!unknown && packetLossTone(pct) === 'rose' ? 'font-medium text-rose-700' : !unknown && packetLossTone(pct) === 'amber' ? 'text-amber-700' : ''}`}
+      title={unknown ? 'Packet loss unknown' : 'Share of expected radio packets not received in the last 24 h'}>
+      <RadioTower className="h-3.5 w-3.5" /> {unknown ? '— loss' : `${formatPacketLoss(pct)} loss`}
+    </span>
+  );
+}
+
 function DeviceCard({ d, onOpen }: { d: Device; onOpen: (d: Device) => void }) {
   const freshness = freshnessOf(d);
   const current = freshness === 'FRESH' || freshness === 'DELAYED';
@@ -105,7 +131,7 @@ function DeviceCard({ d, onOpen }: { d: Device; onOpen: (d: Device) => void }) {
           {env.slice(0, 4).map((r) => (
             <div key={`${r.metric}-${r.probe}`}>
               <dt className="text-xs text-slate-500">{metricLabel(r.metric)}{r.probe ? ` (${r.probe})` : ''}</dt>
-              <dd className="text-lg font-semibold text-slate-900">{formatMetric(r.metric, r.value)}</dd>
+              <ReadingValue r={r} />
             </div>
           ))}
         </dl>
@@ -125,6 +151,7 @@ function DeviceCard({ d, onOpen }: { d: Device; onOpen: (d: Device) => void }) {
           </span>
         )}
         {state?.rssi_dbm && <span className="inline-flex items-center gap-1"><Signal className="h-3.5 w-3.5" /> {formatMetric('rssi_dbm', state.rssi_dbm)}</span>}
+        {d.status !== 'revoked' && <PacketLoss pct={d.packet_loss_pct ?? state?.packet_loss_pct} />}
         {d.status === 'commissioning' && <Badge tone="blue">Being installed</Badge>}
       </div>
     </button>
@@ -133,6 +160,9 @@ function DeviceCard({ d, onOpen }: { d: Device; onOpen: (d: Device) => void }) {
 
 function DeviceDialog({ device, onClose }: { device: Device; onClose: () => void }) {
   const freshness = freshnessOf(device);
+  const env = (device.latest || []).filter((r) => !METRICS[r.metric]?.health).sort((a, b) => metricOrder(a.metric) - metricOrder(b.metric));
+  const cal = deviceCalibrationSummary(device);
+  const loss = device.packet_loss_pct ?? device.state?.packet_loss_pct;
   return (
     <Dialog open title={device.name} subtitle={`${device.serial}${device.zone_label ? ` · ${device.zone_label}` : ''}`} onClose={onClose} size="xl">
       <div className="space-y-5">
@@ -145,6 +175,36 @@ function DeviceDialog({ device, onClose }: { device: Device; onClose: () => void
           <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">
             This device is still being installed. Its readings are recorded but it does not raise alerts until the installation is accepted.
           </p>
+        )}
+        {env.length > 0 && (
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+            {env.map((r) => (
+              <div key={`${r.metric}-${r.probe}`}>
+                <dt className="text-xs text-slate-500">{metricLabel(r.metric)}{r.probe ? ` (${r.probe})` : ''}</dt>
+                <ReadingValue r={r} size="sm" />
+              </div>
+            ))}
+          </dl>
+        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-600">
+          <span className="inline-flex items-center gap-1" title={cal.help}>Calibration <Badge tone={cal.tone}>{cal.label}</Badge></span>
+          <span className="inline-flex items-center gap-1">
+            Packet loss (24 h){' '}
+            {loss === null || loss === undefined
+              ? <span title="Unknown">—</span>
+              : <Badge tone={packetLossTone(loss)}>{formatPacketLoss(loss)}</Badge>}
+            {device.state?.seq_expected_24h ? <span className="text-xs text-slate-500">({device.state.seq_received_24h ?? '—'} of {device.state.seq_expected_24h} received)</span> : null}
+          </span>
+        </div>
+        {(device.calibration || []).length > 0 && (
+          <ul className="space-y-0.5 text-xs text-slate-500">
+            {device.calibration!.map((c) => (
+              <li key={c.id}>
+                {metricLabel(c.metric)}{c.probe ? ` (probe ${c.probe})` : ''}: v{c.version}, {c.reference_method}, from {formatDate(c.valid_from)}
+                {c.expires_at ? `, expires ${formatDate(c.expires_at)}` : ''}
+              </li>
+            ))}
+          </ul>
         )}
         <DeviceHistory device={device} />
       </div>
@@ -213,6 +273,8 @@ export default function FarmSensors({ role = 'farmer' }: { role?: Role }) {
   const setFarmId = useCallback((id: string) => setParams((p) => { const n = new URLSearchParams(p); n.set('farm', id); return n; }, { replace: true }), [setParams]);
   const [state, setState] = useState<LoadState>({ loading: false, error: null, data: null });
   const [open, setOpen] = useState<Device | null>(null);
+  // Bumped on every overview load so the alerts panel refreshes with it.
+  const [tick, setTick] = useState(0);
 
   const load = useCallback(async (quiet = false) => {
     if (!farmId) return;
@@ -220,6 +282,7 @@ export default function FarmSensors({ role = 'farmer' }: { role?: Role }) {
     try {
       const data = await getFarmOverview(farmId);
       setState({ loading: false, error: null, data });
+      setTick((n) => n + 1);
     } catch (error) {
       setState((s) => ({ loading: false, error: quiet && s.data ? null : (error as ApiError), data: quiet ? s.data : null }));
     }
@@ -249,6 +312,9 @@ export default function FarmSensors({ role = 'farmer' }: { role?: Role }) {
           <>
             <FarmPicker role={role} farmId={farmId} onChange={setFarmId} />
             <Button variant="secondary" icon={RefreshCw} onClick={() => load()} loading={state.loading && !!data}>Refresh</Button>
+            {canSeeRules(role) && (
+              <Link to={`/dashboard/${role}/alert-rules`}><Button variant="secondary" icon={BellRing}>Alert rules</Button></Link>
+            )}
             {role === 'admin' && (
               <Link to={`/dashboard/admin/iot-hardware${farmId ? `?farm=${farmId}` : ''}`}>
                 <Button variant="secondary" icon={Cpu}>Manage hardware</Button>
@@ -281,6 +347,8 @@ export default function FarmSensors({ role = 'farmer' }: { role?: Role }) {
               hint={attention ? `${data.summary.offline} offline · ${data.summary.stale + data.summary.delayed} late` : 'All reporting'} />
             <StatCard label="Low battery" value={data.summary.low_battery} icon={BatteryLow} tone={data.summary.low_battery ? 'rose' : 'slate'} />
           </div>
+
+          <AlertsPanel farmId={farmId} role={role} refreshKey={tick} />
 
           {devices.length > 0 && (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
