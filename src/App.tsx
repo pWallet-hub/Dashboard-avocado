@@ -80,6 +80,7 @@ import Notifications from './Pages/Dashboard/Notifications';
 import ClaimAccount from './Pages/Login/ClaimAccount';
 import Operating from './Pages/Admin/Operating';
 import Finance from './Pages/Admin/Finance';
+import InstitutionDashboard from './Pages/Institution/Dashboard';
 
 import ShopInventory from './Pages/ShopManager/ShopInventory';
 import ShopOrders from './Pages/ShopManager/ShopOrders';
@@ -158,6 +159,8 @@ function App() {
                 <Route path="admin/drone-fleet" element={<RoleBasedRoute allowedRoles={['admin']}><DroneFleet/></RoleBasedRoute>} />
                 <Route path="admin/operating" element={<RoleBasedRoute allowedRoles={['admin']}><Operating/></RoleBasedRoute>} />
                 <Route path="admin/finance" element={<RoleBasedRoute allowedRoles={['admin']}><Finance/></RoleBasedRoute>} />
+                <Route path="institution" element={<RoleBasedRoute allowedRoles={['institution']}><InstitutionDashboard /></RoleBasedRoute>} />
+                <Route path="finance" element={<RoleBasedRoute allowedRoles={['finance']}><Finance/></RoleBasedRoute>} />
                 <Route path="admin/member-card/:userId" element={<RoleBasedRoute allowedRoles={['admin']}><MembershipCardPage role="admin"/></RoleBasedRoute>} />
                 
                 {/* Agent Routes */}

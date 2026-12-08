@@ -53,7 +53,7 @@ import {
 import type { IconType } from '../Ui/kit';
 
 /** Roles in URL form. The API uses shop_manager; URLs use shop-manager. */
-export type NavRole = 'admin' | 'agent' | 'farmer' | 'shop-manager';
+export type NavRole = 'admin' | 'agent' | 'farmer' | 'shop-manager' | 'institution' | 'finance';
 
 export interface NavLink {
   to: string;
@@ -76,6 +76,8 @@ export const ROLE_LABELS: Record<NavRole, string> = {
   agent: 'Field Agent (VBA)',
   farmer: 'Farmer',
   'shop-manager': 'Shop Manager',
+  institution: 'Institution',
+  finance: 'Finance Officer',
 };
 
 export const homeRouteFor = (role: string | null | undefined): string => {
@@ -86,6 +88,10 @@ export const homeRouteFor = (role: string | null | undefined): string => {
       return '/dashboard/agent';
     case 'shop-manager':
       return '/dashboard/shop-manager';
+    case 'institution':
+      return '/dashboard/institution';
+    case 'finance':
+      return '/dashboard/finance';
     default:
       return '/dashboard/farmer';
   }
@@ -298,6 +304,18 @@ export const NAV_SECTIONS: Record<NavRole, NavSection[]> = {
       ],
     },
   ],
+  institution: [
+    {
+      label: 'Institution',
+      links: [{ to: '/dashboard/institution', icon: Building2, text: 'Granted Farm Summary', exact: true }],
+    },
+  ],
+  finance: [
+    {
+      label: 'Farm Finance',
+      links: [{ to: '/dashboard/finance', icon: Landmark, text: 'Ledger & Loan Workflows', exact: true }],
+    },
+  ],
 };
 
 /** Detect the current role: explicit prop → URL → stored user. */
@@ -307,6 +325,7 @@ export const detectRole = (propRole: string | null | undefined, pathname: string
   if (pathname.includes('/agent')) return 'agent';
   if (pathname.includes('/farmer')) return 'farmer';
   if (pathname.includes('/shop-manager') || pathname.includes('/shop_manager')) return 'shop-manager';
+  if (pathname.includes('/institution')) return 'institution';
   const storedRole = localStorage.getItem('userRole');
   if (storedRole) return normalizeRole(storedRole);
   try {
