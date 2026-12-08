@@ -48,6 +48,7 @@ import {
   Images,
   Plane,
   PlaneTakeoff,
+  Landmark,
 } from 'lucide-react';
 import type { IconType } from '../Ui/kit';
 
@@ -128,6 +129,8 @@ export const NAV_SECTIONS: Record<NavRole, NavSection[]> = {
     {
       label: 'Smart Farm',
       links: [
+        { to: '/dashboard/admin/operating', icon: Building2, text: 'Operating Foundation' },
+        { to: '/dashboard/admin/finance', icon: Landmark, text: 'Farm Finance' },
         { to: '/dashboard/admin/sensors', icon: Radio, text: 'Farm Sensors' },
         { to: '/dashboard/admin/iot-hardware', icon: Cpu, text: 'IoT Hardware' },
         { to: '/dashboard/admin/alert-rules', icon: BellRing, text: 'Alert Rules' },
