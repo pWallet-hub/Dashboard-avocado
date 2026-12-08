@@ -61,6 +61,13 @@ import Opportunities from './Pages/Shared/Opportunities';
 import Facilities from './Pages/Shared/Facilities';
 import FarmSensors from './Pages/Shared/FarmSensors';
 import IotHardware from './Pages/Admin/IotHardware';
+import AlertRules from './Pages/Shared/AlertRules';
+import MediaLibrary from './Pages/Shared/MediaLibrary';
+import Security from './Pages/Shared/Security';
+import DroneMissions from './Pages/Shared/DroneMissions';
+import DroneMission from './Pages/Shared/DroneMission';
+import Cameras from './Pages/Admin/Cameras';
+import DroneFleet from './Pages/Admin/DroneFleet';
 import Nearby from './Pages/Farmer/Nearby';
 import MembershipCardPage from './Pages/Shared/MembershipCardPage';
 import AllUsers from './Pages/Admin/AllUsers';
@@ -140,6 +147,13 @@ function App() {
                 <Route path="admin/facilities" element={<RoleBasedRoute allowedRoles={['admin']}><Facilities role="admin"/></RoleBasedRoute>} />
                 <Route path="admin/sensors" element={<RoleBasedRoute allowedRoles={['admin']}><FarmSensors role="admin"/></RoleBasedRoute>} />
                 <Route path="admin/iot-hardware" element={<RoleBasedRoute allowedRoles={['admin']}><IotHardware/></RoleBasedRoute>} />
+                <Route path="admin/alert-rules" element={<RoleBasedRoute allowedRoles={['admin']}><AlertRules role="admin"/></RoleBasedRoute>} />
+                <Route path="admin/cameras" element={<RoleBasedRoute allowedRoles={['admin']}><Cameras/></RoleBasedRoute>} />
+                <Route path="admin/security" element={<RoleBasedRoute allowedRoles={['admin']}><Security role="admin"/></RoleBasedRoute>} />
+                <Route path="admin/media" element={<RoleBasedRoute allowedRoles={['admin']}><MediaLibrary role="admin"/></RoleBasedRoute>} />
+                <Route path="admin/drone-missions" element={<RoleBasedRoute allowedRoles={['admin']}><DroneMissions role="admin"/></RoleBasedRoute>} />
+                <Route path="admin/drone-missions/:id" element={<RoleBasedRoute allowedRoles={['admin']}><DroneMission role="admin"/></RoleBasedRoute>} />
+                <Route path="admin/drone-fleet" element={<RoleBasedRoute allowedRoles={['admin']}><DroneFleet/></RoleBasedRoute>} />
                 <Route path="admin/member-card/:userId" element={<RoleBasedRoute allowedRoles={['admin']}><MembershipCardPage role="admin"/></RoleBasedRoute>} />
                 
                 {/* Agent Routes */}
@@ -166,6 +180,10 @@ function App() {
                 <Route path="agent/opportunities" element={<RoleBasedRoute allowedRoles={['agent']}><Opportunities role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/facilities" element={<RoleBasedRoute allowedRoles={['agent']}><Facilities role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/sensors" element={<RoleBasedRoute allowedRoles={['agent']}><FarmSensors role="agent"/></RoleBasedRoute>}/>
+                <Route path="agent/alert-rules" element={<RoleBasedRoute allowedRoles={['agent']}><AlertRules role="agent"/></RoleBasedRoute>}/>
+                <Route path="agent/media" element={<RoleBasedRoute allowedRoles={['agent']}><MediaLibrary role="agent"/></RoleBasedRoute>}/>
+                <Route path="agent/drone-missions" element={<RoleBasedRoute allowedRoles={['agent']}><DroneMissions role="agent"/></RoleBasedRoute>}/>
+                <Route path="agent/drone-missions/:id" element={<RoleBasedRoute allowedRoles={['agent']}><DroneMission role="agent"/></RoleBasedRoute>}/>
                 <Route path="agent/id-card" element={<RoleBasedRoute allowedRoles={['agent']}><MembershipCardPage role="agent-self"/></RoleBasedRoute>}/>
                 <Route path="agent/member-card/:userId" element={<RoleBasedRoute allowedRoles={['agent']}><MembershipCardPage role="agent"/></RoleBasedRoute>}/>
                 
@@ -190,6 +208,10 @@ function App() {
                 <Route path="farmer/market-prices" element={<RoleBasedRoute allowedRoles={['farmer']}><MarketPrices role="farmer"/></RoleBasedRoute>}/>
                 <Route path="farmer/my-farm" element={<RoleBasedRoute allowedRoles={['farmer']}><MyFarm/></RoleBasedRoute>}/>
                 <Route path="farmer/sensors" element={<RoleBasedRoute allowedRoles={['farmer']}><FarmSensors role="farmer"/></RoleBasedRoute>}/>
+                <Route path="farmer/security" element={<RoleBasedRoute allowedRoles={['farmer']}><Security role="farmer"/></RoleBasedRoute>}/>
+                <Route path="farmer/media" element={<RoleBasedRoute allowedRoles={['farmer']}><MediaLibrary role="farmer"/></RoleBasedRoute>}/>
+                <Route path="farmer/drone-missions" element={<RoleBasedRoute allowedRoles={['farmer']}><DroneMissions role="farmer"/></RoleBasedRoute>}/>
+                <Route path="farmer/drone-missions/:id" element={<RoleBasedRoute allowedRoles={['farmer']}><DroneMission role="farmer"/></RoleBasedRoute>}/>
                 <Route path="farmer/harvest-lots" element={<RoleBasedRoute allowedRoles={['farmer']}><HarvestLots role="farmer"/></RoleBasedRoute>}/>
                 <Route path="farmer/opportunities" element={<RoleBasedRoute allowedRoles={['farmer']}><Opportunities role="farmer"/></RoleBasedRoute>}/>
                 <Route path="farmer/nearby" element={<RoleBasedRoute allowedRoles={['farmer']}><Nearby/></RoleBasedRoute>}/>

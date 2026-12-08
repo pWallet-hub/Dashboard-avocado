@@ -42,6 +42,12 @@ import {
   MapPinOff,
   Radio,
   Cpu,
+  BellRing,
+  Cctv,
+  ShieldAlert,
+  Images,
+  Plane,
+  PlaneTakeoff,
 } from 'lucide-react';
 import type { IconType } from '../Ui/kit';
 
@@ -124,6 +130,12 @@ export const NAV_SECTIONS: Record<NavRole, NavSection[]> = {
       links: [
         { to: '/dashboard/admin/sensors', icon: Radio, text: 'Farm Sensors' },
         { to: '/dashboard/admin/iot-hardware', icon: Cpu, text: 'IoT Hardware' },
+        { to: '/dashboard/admin/alert-rules', icon: BellRing, text: 'Alert Rules' },
+        { to: '/dashboard/admin/cameras', icon: Cctv, text: 'Cameras & NVRs' },
+        { to: '/dashboard/admin/security', icon: ShieldAlert, text: 'Security Events' },
+        { to: '/dashboard/admin/media', icon: Images, text: 'Farm Media' },
+        { to: '/dashboard/admin/drone-missions', icon: Plane, text: 'Drone Missions' },
+        { to: '/dashboard/admin/drone-fleet', icon: PlaneTakeoff, text: 'Drone Fleet' },
       ],
     },
     {
@@ -173,6 +185,9 @@ export const NAV_SECTIONS: Record<NavRole, NavSection[]> = {
         { to: '/dashboard/agent/farms', icon: Trees, text: 'Farms' },
         { to: '/dashboard/agent/farm-map', icon: MapPinned, text: 'Farm Map' },
         { to: '/dashboard/agent/sensors', icon: Radio, text: 'Farm Sensors' },
+        { to: '/dashboard/agent/alert-rules', icon: BellRing, text: 'Alert Rules' },
+        { to: '/dashboard/agent/drone-missions', icon: Plane, text: 'Drone Missions' },
+        { to: '/dashboard/agent/media', icon: Images, text: 'Farm Media' },
         { to: '/dashboard/agent/land-issues', icon: MapPinOff, text: 'Land Data Issues' },
         { to: '/dashboard/agent/Visits', icon: CalendarClock, text: 'Farm Visits' },
         { to: '/dashboard/agent/HarvestingPlan', icon: Calendar, text: 'Schedule Harvesting Plan' },
@@ -212,6 +227,9 @@ export const NAV_SECTIONS: Record<NavRole, NavSection[]> = {
       links: [
         { to: '/dashboard/farmer/my-farm', icon: LandPlot, text: 'My Farms' },
         { to: '/dashboard/farmer/sensors', icon: Radio, text: 'Farm Sensors' },
+        { to: '/dashboard/farmer/security', icon: ShieldAlert, text: 'Farm Security' },
+        { to: '/dashboard/farmer/media', icon: Images, text: 'Farm Media' },
+        { to: '/dashboard/farmer/drone-missions', icon: Plane, text: 'Drone Missions' },
         { to: '/dashboard/farmer/harvest-lots', icon: PackageCheck, text: 'My Harvest Lots' },
         { to: '/dashboard/farmer/nearby', icon: Compass, text: 'Near My Farm' },
         { to: '/dashboard/farmer/Weather', icon: Cloud, text: 'Weather' },
