@@ -138,9 +138,13 @@ export default function Operating() {
     if (!phRoundId) return toast.error('Create a pH round first');
     const entered = Object.entries(phValues).filter(([, value]) => value !== '');
     if (entered.length !== 24) return toast.error('Enter a pH value for all 24 sites');
+    if (entered.some(([, value]) => !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 14)) {
+      return toast.error('Each pH value must be between 0 and 14');
+    }
     try {
       await Promise.all(entered.map(([site, value]) => addPhSample(phRoundId, { site_number: Number(site), ph_value: Number(value) })));
       await completePhRound(phRoundId);
+      setPhRoundId('');
       toast.success('All 24 pH samples recorded and round completed');
     } catch (e: any) {
       toast.error(e.message);
